@@ -53,6 +53,7 @@ Description: Maliit Input Method Framework
 
 Package: libmaliit-plugins2
 Architecture: any
+Multi-Arch: same
 Breaks: maliit-framework (<< 0.99),
         libmaliit-plugins0,
 Replaces: maliit-framework (<< 0.99),
@@ -70,6 +71,7 @@ Description: Maliit Input Method Framework - Plugin Library
 
 Package: maliit-framework-dev
 Architecture: any
+Multi-Arch: same
 Section: libdevel
 Depends: maliit-framework (= ${binary:Version}),
          ${misc:Depends},
@@ -86,6 +88,7 @@ Package: libmaliit-glib2
 Depends: ${misc:Depends},
          ${shlibs:Depends},
 Architecture: any
+Multi-Arch: same
 Breaks: libmaliit-glib0,
 Replaces: libmaliit-glib0,
 Description: Maliit Input Method Framework - GLib Bindings
@@ -102,6 +105,7 @@ Depends: libmaliit-glib2 (= ${binary:Version}),
          ${misc:Depends},
          ${shlibs:Depends},
 Architecture: any
+Multi-Arch: same
 Section: libdevel
 Description: Maliit Input Method Framework - GLib Development Headers
  Maliit provides a flexible and cross-platform input method framework. It has a
@@ -116,6 +120,7 @@ Package: maliit-framework-doc
 Depends: libjs-jquery,
          ${misc:Depends},
 Architecture: all
+Multi-Arch: foreign
 Section: doc
 Description: docs for Maliit framework
  Maliit provides a flexible and cross-platform input method framework. It has a
