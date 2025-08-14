@@ -1,3 +1,12 @@
+maliit-framework (2.3.0-6) unstable; urgency=medium
+
+  * debian/control:
+    + Bump Standards-Version: to 4.7.2. No changes needed.
+    + Add more Multi-Arch: {same,foreign} declarations. Thanks, Multi-Arch
+      Hinter.
+
+ -- Mike Gabriel <sunweaver@debian.org>  Thu, 14 Aug 2025 16:46:27 +0200
+
 maliit-framework (2.3.0-5) unstable; urgency=medium
 
   * debian/patches:
