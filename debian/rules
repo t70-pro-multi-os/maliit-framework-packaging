@@ -17,10 +17,23 @@ include /usr/share/dpkg/buildflags.mk
 	dh $@ --
 
 override_dh_auto_configure:
-	dh_auto_configure --  -Denable_examples=ON \
-	                      $(NULL)
+	dh_auto_configure --builddirectory=build-qt6 --buildsystem=cmake -- \
+		-DBUILD_WITH_QT6=ON  -Denable-glib=OFF -Denable_examples=ON ..
+	dh_auto_configure --builddirectory=build-qt5 --buildsystem=cmake -- \
+		-DBUILD_WITH_QT6=OFF -Denable-glib=ON  -Denable_examples=ON ..
+
+override_dh_auto_build:
+	dh_auto_build --builddirectory=build-qt6 --buildsystem=cmake ..
+	dh_auto_build --builddirectory=build-qt5 --buildsystem=cmake ..
+
+override_dh_auto_install:
+	dh_auto_install --builddirectory=build-qt6 --buildsystem=cmake ..
+	dh_auto_install --builddirectory=build-qt5 --buildsystem=cmake ..
 
 override_dh_install:
+	# drop duplicate files from Qt6 variant build
+	rm -rf debian/tmp/usr/share/doc/maliit6-framework-doc
+
 	# re-arrange files in doc:pkg
 	mv debian/tmp/usr/share/doc/maliit-framework-doc debian/tmp/usr/share/doc/maliit-framework/html
 	rm debian/tmp/usr/share/doc/maliit-framework/LICENSE.LGPL*
@@ -41,7 +54,18 @@ override_dh_installexamples:
 	-find debian/maliit-framework-doc/ -name .gitignore -delete
 
 override_dh_auto_test:
-	xvfb-run -a dh_auto_test --no-parallel
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+ifeq (,$(filter $(DEB_HOST_ARCH),$(TESTSKIP_ARCHITECTURES_QT6)))
+	xvfb-run -a dh_auto_test --builddirectory=build-qt6 --buildsystem=cmake --no-parallel ..
+endif
+ifeq (,$(filter $(DEB_HOST_ARCH),$(TESTSKIP_ARCHITECTURES_QT5)))
+	xvfb-run -a dh_auto_test --builddirectory=build-qt5 --buildsystem=cmake --no-parallel ..
+endif
+endif
+
+override_dh_auto_clean:
+	dh_auto_clean --builddirectory=build-qt6 --buildsystem=cmake ..
+	dh_auto_clean --builddirectory=build-qt5 --buildsystem=cmake ..
 
 get-orig-source:
 	uscan --noconf --force-download --rename --download-current-version --destdir=..
