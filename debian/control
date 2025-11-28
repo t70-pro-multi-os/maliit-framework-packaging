@@ -55,6 +55,23 @@ Description: Maliit Input Method Framework
  text-input extension. Maliit is an open source framework (LGPL 2) with
  open source plugins (BSD).
 
+Package: maliit-framework-dev
+Architecture: any
+Multi-Arch: same
+Section: oldlibs
+Depends: maliit-framework-qt5-dev | maliit-server-qt6-dev,
+         ${misc:Depends},
+Description: Maliit Input Method Framework - transitional development package
+ Maliit provides a flexible and cross-platform input method framework.
+ It has a plugin-based client-server architecture where applications act
+ as clients and communicate with the Maliit server via input context
+ plugins. The communication link currently uses D-Bus or the Wayland
+ text-input extension. Maliit is an open source framework (LGPL 2) with
+ open source plugins (BSD).
+ .
+ This package is a transitional package, please update your build-dependency
+ and reference either maliit-framework-qt6-dev or maliit-framework-qt5-dev.
+
 Package: maliit-server-qt5
 Architecture: any
 Section: misc
@@ -147,7 +164,7 @@ Description: Maliit Input Method Framework - Plugin Library (Qt5 version)
  This package provides the maliit plugin library for the Maliit
  framework (Qt5 version).
 
-Package: maliit-framework-dev
+Package: maliit-framework-qt5-dev
 Architecture: any
 Multi-Arch: same
 Section: libdevel
