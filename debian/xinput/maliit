@@ -1,8 +1,21 @@
-XIM=none
-XIM_PROGRAM=/usr/bin/maliit-server
-XIM_ARGS=
+XIM_PROGRAM=""
 
-GTK_IM_MODULE=maliit
-QT_IM_MODULE=maliit
+MALIIT6_SERVER=$(command -v maliit6-server)
+MALIIT5_SERVER=$(command -v maliit-server)
 
-DEPENDS="maliit-framework"
+# Prefer Qt6 variant over Qt5 variant
+if [[ -n "${MALIIT6_SERVER}" ]; then
+	XIM_PROGRAM="${MALIIT6_SERVER}"
+elif [[ -n "${MALIIT5_SERVER}" ]; then
+	XIM_PROGRAM="${MALIIT5_SERVER}"
+fi
+
+if [[ -n "${XIM_PROGRAM}" ]; then
+	XIM=none
+	XIM_ARGS=
+
+	GTK_IM_MODULE=maliit
+	QT_IM_MODULE=maliit
+
+	DEPENDS="maliit-framework"
+endif
