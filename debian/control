@@ -125,7 +125,8 @@ Description: docs for Maliit framework
 Package: maliit-server-qt5
 Architecture: any
 Section: misc
-Depends: ${misc:Depends},
+Depends: libmaliit-plugins2 (= ${binary:Version}),
+         ${misc:Depends},
          ${shlibs:Depends},
 Breaks: gir1.2-maliit-1.0 (<< ${source:Version}),
         libmaliit-glib0 (<< ${source:Version}),
@@ -202,7 +203,8 @@ Description: Maliit Input Method Framework - Development Files (Qt5 version)
 Package: maliit-server-qt6
 Architecture: any
 Section: misc
-Depends: ${misc:Depends},
+Depends: libmaliit6-plugins2 (= ${binary:Version}),
+         ${misc:Depends},
          ${shlibs:Depends},
 Description: Maliit Input Method Framework Server (Qt6 version)
  Maliit provides a flexible and cross-platform input method framework.
