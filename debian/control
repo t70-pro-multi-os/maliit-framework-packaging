@@ -39,37 +39,93 @@ Vcs-Browser: https://salsa.debian.org/debian/maliit-framework
 Vcs-Git: https://salsa.debian.org/debian/maliit-framework.git
 Rules-Requires-Root: no
 
-Package: maliit-framework-common
-Architecture: all
-Multi-Arch: foreign
-Depends: ${misc:Depends}
-Breaks: maliit-framework (<< 2.3.0-7~),
-Replaces: maliit-framework (<< 2.3.0-7~),
-Description: Maliit Input Method Framework - Common configuration files
- Maliit provides a flexible and cross-platform input method framework. It has a
- plugin-based client-server architecture where applications act as clients and
- communicate with the Maliit server via input context plugins. The communication
- link currently uses D-Bus. Maliit is an open source framework (LGPL 2) with
- open source plugins (BSD).
- .
- This package contains common configuration files shared between Qt5 and Qt6 versions.
-
 Package: maliit-framework
+Architecture: all
+Section: misc
+Depends: ${misc:Depends},
+         maliit-server-qt5 | maliit-server-qt6,
+Recommends: maliit-inputcontext-gtk3,
+            maliit-inputcontext-qt5,
+            maliit-inputcontext-qt6,
+Description: Maliit Input Method Framework
+ Maliit provides a flexible and cross-platform input method framework.
+ It has a plugin-based client-server architecture where applications act
+ as clients and communicate with the Maliit server via input context
+ plugins. The communication link currently uses D-Bus or the Wayland
+ text-input extension. Maliit is an open source framework (LGPL 2) with
+ open source plugins (BSD).
+
+Package: maliit-server-qt5
 Architecture: any
 Section: misc
-Depends: maliit-framework-common (= ${binary:Version}), ${misc:Depends}, ${shlibs:Depends}, qml-module-qtquick-localstorage
-Recommends: maliit-inputmethod-plugin
+Depends: ${misc:Depends},
+         ${shlibs:Depends},
+         qml-module-qtquick-localstorage,
 Breaks: gir1.2-maliit-1.0 (<< ${source:Version}),
         libmaliit-glib0 (<< ${source:Version}),
         libmaliit0 (<< ${source:Version}),
         maliit-dbus-activation (<< ${source:Version}),
-        maliit-inputcontext-qt4 (<< ${source:Version})
-Description: Maliit Input Method Framework
- Maliit provides a flexible and cross-platform input method framework. It has a
- plugin-based client-server architecture where applications act as clients and
- communicate with the Maliit server via input context plugins. The communication
- link currently uses D-Bus. Maliit is an open source framework (LGPL 2) with
+        maliit-inputcontext-qt4 (<< ${source:Version}),
+        maliit-framework (<< 2.3.0-7~),
+Replaces: maliit-framework (<< 2.3.0-7~),
+Description: Maliit Input Method Framework Server (Qt5 version)
+ Maliit provides a flexible and cross-platform input method framework.
+ It has a plugin-based client-server architecture where applications act
+ as clients and communicate with the Maliit server via input context
+ plugins. The communication link currently uses D-Bus or the Wayland
+ text-input extension. Maliit is an open source framework (LGPL 2) with
  open source plugins (BSD).
+ .
+ This package contains the Qt5 version of the Maliit framework server.
+
+Package: maliit-inputcontext-qt5
+Architecture: any
+Section: misc
+Depends: ${misc:Depends},
+         ${shlibs:Depends},
+Breaks: maliit-framework (<< 2.3.0-7~),
+Replaces: maliit-framework (<< 2.3.0-7~),
+Description: Maliit Inputcontext for Qt5 applications
+ Maliit provides a flexible and cross-platform input method framework.
+ It has a plugin-based client-server architecture where applications act
+ as clients and communicate with the Maliit server via input context
+ plugins. The communication link currently uses D-Bus or the Wayland
+ text-input extension. Maliit is an open source framework (LGPL 2) with
+ open source plugins (BSD).
+ .
+ This package contains the Maliit Inputcontext plugins for Qt5
+ applications.
+
+Package: maliit-server-qt6
+Architecture: any
+Section: misc
+Depends: ${misc:Depends},
+         ${shlibs:Depends},
+Description: Maliit Input Method Framework Server (Qt6 version)
+ Maliit provides a flexible and cross-platform input method framework.
+ It has a plugin-based client-server architecture where applications act
+ as clients and communicate with the Maliit server via input context
+ plugins. The communication link currently uses D-Bus or the Wayland
+ text-input extension. Maliit is an open source framework (LGPL 2) with
+ open source plugins (BSD).
+ .
+ This package contains the Qt6 version of the Maliit framework server.
+
+Package: maliit-inputcontext-qt6
+Architecture: any
+Section: misc
+Depends: ${misc:Depends},
+         ${shlibs:Depends},
+Description: Maliit Inputcontext for Qt6 applications
+ Maliit provides a flexible and cross-platform input method framework.
+ It has a plugin-based client-server architecture where applications act
+ as clients and communicate with the Maliit server via input context
+ plugins. The communication link currently uses D-Bus or the Wayland
+ text-input extension. Maliit is an open source framework (LGPL 2) with
+ open source plugins (BSD).
+ .
+ This package contains the Maliit Inputcontext plugins for Qt6
+ applications.
 
 Package: libmaliit-plugins2
 Architecture: any
@@ -135,19 +191,6 @@ Description: Maliit Input Method Framework - GLib Development Headers
  open source plugins (BSD).
  .
  This package provides GLib development headers for the Maliit framework.
-
-Package: maliit-framework-qt6
-Architecture: any
-Section: misc
-Depends: maliit-framework-common (= ${binary:Version}), ${misc:Depends}, ${shlibs:Depends}
-Description: Maliit Input Method Framework (Qt6 version)
- Maliit provides a flexible and cross-platform input method framework. It has a
- plugin-based client-server architecture where applications act as clients and
- communicate with the Maliit server via input context plugins. The communication
- link currently uses D-Bus. Maliit is an open source framework (LGPL 2) with
- open source plugins (BSD).
- .
- This package contains the Qt6 version of the Maliit framework.
 
 Package: libmaliit6-plugins2
 Architecture: any
