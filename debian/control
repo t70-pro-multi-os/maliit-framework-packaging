@@ -187,7 +187,7 @@ Package: maliit-framework-qt5-dev
 Architecture: any
 Multi-Arch: same
 Section: libdevel
-Depends: maliit-framework (= ${binary:Version}),
+Depends: libmaliit-plugins2 (= ${binary:Version}),
          ${misc:Depends},
 Description: Maliit Input Method Framework - Development Files (Qt5 version)
  Maliit provides a flexible and cross-platform input method framework.
@@ -252,7 +252,7 @@ Package: maliit-framework-qt6-dev
 Architecture: any
 Multi-Arch: same
 Section: libdevel
-Depends: maliit-framework-qt6 (= ${binary:Version}),
+Depends: libmaliit6-plugins2 (= ${binary:Version}),
          ${misc:Depends},
 Description: Maliit Input Method Framework - Development Files (Qt6 version)
  Maliit provides a flexible and cross-platform input method framework.
