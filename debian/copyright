@@ -363,7 +363,8 @@ License: BSD-3-clause
 Files: debian/*
 Copyright: 2013, Canonical Ltd.
            2012, Canonical Ltd.
-           2022, Mike Gabriel <mike.gabriel@das-netzwerkteam.de>
+           2022-2025, Mike Gabriel <mike.gabriel@das-netzwerkteam.de>
+           2025, TheKit <thekit@disroot.org>
 License: LGPL-2.1
 
 License: LGPL-2.1
