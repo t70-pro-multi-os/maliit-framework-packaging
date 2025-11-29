@@ -3,7 +3,7 @@ Date: Thu, 31 Oct 2024 14:24:07 +0100
 Subject: Make shared libraries coinstallable
 
 This introduces a 6 suffix for each maliit library basename and that
-only for Qt6 builds. Changing the library name allows to still used the
+only for Qt6 builds. Changing the library name allows one to still used the
 project version for incompatible SONAME changes.
 ---
  CMakeLists.txt | 4 ++++
