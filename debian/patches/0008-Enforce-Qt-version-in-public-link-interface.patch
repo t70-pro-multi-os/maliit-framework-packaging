@@ -4,7 +4,7 @@ Subject: Enforce Qt version in public link interface
 
 Plugins and libraries are supposed to be coinstallable leading to
 systems having both of them available at the same time. As a precaution
-to accidential mixups of libraries that lead to hard to analyze runtime
+to accidental mixups of libraries that lead to hard to analyze runtime
 issues due to ABI incompatibilities, always link publically against the
 versioned Qt library.
 ---
