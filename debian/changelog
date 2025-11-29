@@ -1,4 +1,4 @@
-maliit-framework (2.3.0-7) UNRELEASED; urgency=medium
+maliit-framework (2.3.0-7) unstable; urgency=medium
 
   * Upload via NEW (new bin:pkgs introduced).
 
@@ -30,6 +30,7 @@ maliit-framework (2.3.0-7) UNRELEASED; urgency=medium
     + Try to handle maliit{,6}-server startup kind of intelligently for X11
       session startup (prefer maliit6-server, if not available use maliit-
       server, if that's neither available, do not set IM_MODULE contexts.
+    + For now, prefer Qt5 server variant over the Qt6 variant for now.
   * debian/copyright:
     + Use new FSF mailing address.
     + Update copyright attributions for debian/.
@@ -39,7 +40,7 @@ maliit-framework (2.3.0-7) UNRELEASED; urgency=medium
     + Fix typo in header of 0008-Enforce-Qt-version-in-public-link-
       interface.patch.
 
- -- Mike Gabriel <sunweaver@debian.org>  Sat, 29 Nov 2025 07:25:47 +0100
+ -- Mike Gabriel <sunweaver@debian.org>  Sat, 29 Nov 2025 16:42:06 +0100
 
 maliit-framework (2.3.0-6) unstable; urgency=medium
 
