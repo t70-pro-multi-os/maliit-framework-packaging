@@ -1,13 +1,15 @@
 XIM_PROGRAM=""
 
-MALIIT6_SERVER=$(command -v maliit6-server)
 MALIIT5_SERVER=$(command -v maliit-server)
+MALIIT6_SERVER=$(command -v maliit6-server)
 
-# Prefer Qt6 variant over Qt5 variant
-if [[ -n "${MALIIT6_SERVER}" ]; then
-	XIM_PROGRAM="${MALIIT6_SERVER}"
-elif [[ -n "${MALIIT5_SERVER}" ]; then
+# Prefer Qt5 variant over Qt6 variant for now
+# This will change once Qt6 becomes the preferred build variant
+# in maliit-framework src:pkg.
+if [[ -n "${MALIIT5_SERVER}" ]; then
 	XIM_PROGRAM="${MALIIT5_SERVER}"
+elif [[ -n "${MALIIT6_SERVER}" ]; then
+	XIM_PROGRAM="${MALIIT6_SERVER}"
 fi
 
 if [[ -n "${XIM_PROGRAM}" ]; then
