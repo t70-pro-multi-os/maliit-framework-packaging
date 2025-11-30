@@ -1,0 +1,126 @@
+From: Andreas Cord-Landwehr <cordlandwehr@kde.org>
+Date: Thu, 31 Oct 2024 17:18:04 +0100
+Subject: Adapt pkgconfig files for coinstallability
+
+---
+ CMakeLists.txt                | 15 +++++++++------
+ common/maliit-framework.pc.in |  2 +-
+ maliit-glib/maliit-glib.pc.in |  4 ++--
+ src/maliit-plugins.pc.in      | 10 +++++-----
+ src/maliit-server.pc.in       |  8 ++++----
+ 5 files changed, 21 insertions(+), 18 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 37eb49a..af773e4 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -389,9 +389,9 @@ endif()
+ 
+ # Package files
+ 
+-configure_file(common/maliit-framework.pc.in maliit-framework.pc @ONLY)
+-configure_file(src/maliit-plugins.pc.in maliit-plugins.pc @ONLY)
+-configure_file(src/maliit-server.pc.in maliit-server.pc @ONLY)
++configure_file(common/maliit-framework.pc.in maliit${MALIIT_LIB_SUFFIX}-framework.pc @ONLY)
++configure_file(src/maliit-plugins.pc.in maliit${MALIIT_LIB_SUFFIX}-plugins.pc @ONLY)
++configure_file(src/maliit-server.pc.in maliit${MALIIT_LIB_SUFFIX}-server.pc @ONLY)
+ 
+ configure_file(common/maliit-framework.prf.in maliit-framework.prf @ONLY)
+ configure_file(src/maliit-plugins.prf.in maliit-plugins.prf @ONLY)
+@@ -432,7 +432,10 @@ install(DIRECTORY src/maliit
+ install(FILES src/mimserver.h
+         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/maliit${MALIIT_LIB_SUFFIX}-2/maliit)
+ 
+-install(FILES ${CMAKE_BINARY_DIR}/maliit-framework.pc ${CMAKE_BINARY_DIR}/maliit-plugins.pc ${CMAKE_BINARY_DIR}/maliit-server.pc
++install(FILES
++        ${CMAKE_BINARY_DIR}/maliit${MALIIT_LIB_SUFFIX}-framework.pc
++        ${CMAKE_BINARY_DIR}/maliit${MALIIT_LIB_SUFFIX}-plugins.pc
++        ${CMAKE_BINARY_DIR}/maliit${MALIIT_LIB_SUFFIX}-server.pc
+         DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+ install(FILES ${CMAKE_BINARY_DIR}/maliit-framework.prf ${CMAKE_BINARY_DIR}/maliit-plugins.prf ${CMAKE_BINARY_DIR}/maliit-defines.prf
+         DESTINATION ${QT_MKSPECS_INSTALL_DIR}/features)
+@@ -452,7 +455,7 @@ if(enable-glib)
+             VERSION ${PACKAGE_VERSION}
+             COMPATIBILITY AnyNewerVersion)
+ 
+-    configure_file(maliit-glib/maliit-glib.pc.in maliit-glib.pc @ONLY)
++    configure_file(maliit-glib/maliit-glib.pc.in maliit${MALIIT_LIB_SUFFIX}-glib.pc @ONLY)
+ 
+     install(TARGETS maliit-glib EXPORT MaliitGLibTargets
+             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+@@ -468,7 +471,7 @@ if(enable-glib)
+     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/MaliitGLibConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/MaliitGLibConfigVersion.cmake
+             DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MaliitGLib)
+ 
+-    install(FILES ${CMAKE_BINARY_DIR}/maliit-glib.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
++    install(FILES ${CMAKE_BINARY_DIR}/maliit${MALIIT_LIB_SUFFIX}-glib.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+ endif()
+ 
+ if(enable-qt-inputcontext)
+diff --git a/common/maliit-framework.pc.in b/common/maliit-framework.pc.in
+index 372439f..6e65719 100644
+--- a/common/maliit-framework.pc.in
++++ b/common/maliit-framework.pc.in
+@@ -4,4 +4,4 @@ includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
+ Name: Maliit Framework
+ Description: Maliit provides a flexible and cross platform input method framework. It is usable on all MeeGo user experiences, and in other GNU/Linux distributions as well.
+ Version: @PROJECT_VERSION@
+-Cflags: -I${includedir}/maliit-2
++Cflags: -I${includedir}/maliit@MALIIT_LIB_SUFFIX@-2
+diff --git a/maliit-glib/maliit-glib.pc.in b/maliit-glib/maliit-glib.pc.in
+index a56fdb4..f2a88cc 100644
+--- a/maliit-glib/maliit-glib.pc.in
++++ b/maliit-glib/maliit-glib.pc.in
+@@ -5,5 +5,5 @@ Name: Maliit-GLib
+ Description: Maliit provides a flexible and cross platform input method framework. It is usable on all MeeGo user experiences, and in other GNU/Linux distributions as well.
+ Version: @PROJECT_VERSION@
+ Requires: gobject-2.0 gio-2.0
+-Cflags: -I${includedir}/maliit-2
+-Libs: -L${libdir} -lmaliit-glib
++Cflags: -I${includedir}/maliit@MALIIT_LIB_SUFFIX@-2
++Libs: -L${libdir} -lmaliit@MALIIT_LIB_SUFFIX@-glib
+diff --git a/src/maliit-plugins.pc.in b/src/maliit-plugins.pc.in
+index 2967175..dec9e09 100644
+--- a/src/maliit-plugins.pc.in
++++ b/src/maliit-plugins.pc.in
+@@ -2,13 +2,13 @@ libdir=@CMAKE_INSTALL_FULL_LIBDIR@
+ includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
+ datarootdir=@CMAKE_INSTALL_FULL_DATADIR@
+ 
+-pluginsdir=${libdir}/maliit/plugins
++pluginsdir=${libdir}/maliit@MALIIT_LIB_SUFFIX@/plugins
+ datadir=${datarootdir}
+-pluginsdatadir=${datadir}/maliit/plugins
++pluginsdatadir=${datadir}/maliit@MALIIT_LIB_SUFFIX@/plugins
+ 
+ Name: Maliit Plugins
+ Description: Maliit provides a flexible and cross platform input method framework. It is usable on all MeeGo user experiences, and in other GNU/Linux distributions as well.
+ Version: @PROJECT_VERSION@
+-Requires: maliit-framework
+-Cflags: -I${includedir}/maliit-2
+-Libs: -L${libdir} -lmaliit-plugins
++Requires: maliit@MALIIT_LIB_SUFFIX@-framework
++Cflags: -I${includedir}/maliit@MALIIT_LIB_SUFFIX@-2
++Libs: -L${libdir} -lmaliit@MALIIT_LIB_SUFFIX@-plugins
+diff --git a/src/maliit-server.pc.in b/src/maliit-server.pc.in
+index a4ae228..d354403 100644
+--- a/src/maliit-server.pc.in
++++ b/src/maliit-server.pc.in
+@@ -2,13 +2,13 @@ libdir=@CMAKE_INSTALL_FULL_LIBDIR@
+ includedir=@CMAKE_INSTALL_FULL_INCLUDEDIR@
+ datarootdir=@CMAKE_INSTALL_FULL_DATADIR@
+ 
+-pluginsdir=${libdir}/maliit/plugins
++pluginsdir=${libdir}/maliit@MALIIT_LIB_SUFFIX@/plugins
+ datadir=${datarootdir}
+-pluginsdatadir=${datadir}/maliit/plugins
++pluginsdatadir=${datadir}/maliit@MALIIT_LIB_SUFFIX@/plugins
+ 
+ Name: Maliit Server
+ Description: Library for embedding the Maliit IM Server
+ Version: @PROJECT_VERSION@
+-Requires: maliit-framework maliit-plugins
+-Cflags: -I${includedir}/maliit-2
++Requires: maliit@MALIIT_LIB_SUFFIX@-framework maliit@MALIIT_LIB_SUFFIX@-plugins
++Cflags: -I${includedir}/maliit@MALIIT_LIB_SUFFIX@-2
+ Libs: -L${libdir}

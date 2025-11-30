@@ -1,3 +1,47 @@
+maliit-framework (2.3.0-7) unstable; urgency=medium
+
+  * Upload via NEW (new bin:pkgs introduced).
+
+  [ TheKit ]
+  * debian/patches:
+    + Import Qt6 compatibility patches from
+      https://github.com/cordlandwehr/framework/tree/qt6-support_v2
+  * debian/control:
+    + Add co-installable maliit-framework packages built with Qt6
+  * debian/rules:
+    + Build both Qt5 and Qt6 versions of maliit-framework
+
+  [ Mike Gabriel ]
+  * debian/control:
+    + Split maliit-server binary from inputcontext plugins for Qt.
+    + Rework SYNOPSIS and LONG_DESCRIPTION fields.
+    + Make maliit-framework-dev a transitional package, pulling in maliit-
+      framework-qt5-dev (preferred) or maliit-server-qt6-dev.
+    + Drop from D: (maliit-server-qt5): qml-module-qtquick-localstorage. (No
+      clue why this got added in earlier times).
+    + Assure that same-version libmaliit{,6}-plugins2 is installed with maliit-
+      server-qt{5,6} bin:pkg.
+    + Assure that same-version libmaliit{,6}-plugins2 is installed with maliit-
+      framework-dev-qt{5,6} dev:pkg.
+    + Let maliit-server-qt{5,6} recommend the maliit-framework meta package (so
+      inputcontext modules get installed).
+    + Reorder bin:pkgs.
+  * debian/xinput/maliit:
+    + Try to handle maliit{,6}-server startup kind of intelligently for X11
+      session startup (prefer maliit6-server, if not available use maliit-
+      server, if that's neither available, do not set IM_MODULE contexts.
+    + For now, prefer Qt5 server variant over the Qt6 variant for now.
+  * debian/copyright:
+    + Use new FSF mailing address.
+    + Update copyright attributions for debian/.
+  * debian/patches:
+    + Fix grammar issue in header of 0013-Make-shared-libraries-
+      coinstallable.patch.
+    + Fix typo in header of 0008-Enforce-Qt-version-in-public-link-
+      interface.patch.
+
+ -- Mike Gabriel <sunweaver@debian.org>  Sat, 29 Nov 2025 16:42:06 +0100
+
 maliit-framework (2.3.0-6) unstable; urgency=medium
 
   * debian/control:

@@ -363,7 +363,8 @@ License: BSD-3-clause
 Files: debian/*
 Copyright: 2013, Canonical Ltd.
            2012, Canonical Ltd.
-           2022, Mike Gabriel <mike.gabriel@das-netzwerkteam.de>
+           2022-2025, Mike Gabriel <mike.gabriel@das-netzwerkteam.de>
+           2025, TheKit <thekit@disroot.org>
 License: LGPL-2.1
 
 License: LGPL-2.1
@@ -378,7 +379,7 @@ License: LGPL-2.1
  .
  You should have received a copy of the GNU Lesser General Public License
  along with this library; if not, write to the Free Software Foundation,
- Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
+ Inc., 31 Milk Street, # 960789, Boston, MA 02196  USA
  .
  On Debian systems, the full text of the GNU Lesser General Public
  License version 2.1 can be found in the file
