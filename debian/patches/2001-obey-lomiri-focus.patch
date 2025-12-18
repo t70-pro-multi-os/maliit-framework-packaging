@@ -9,18 +9,23 @@ the currently focused application.
 [marius@ubports.com: Also obey u8 focus under wayland]
 [guido+gitlab.com@berhoerster.name: Rename com.canonical.Unity.FocusInfo
  to com.lomiri.Shell.FocusInfo]
-[ratchanan@ubports.com: port QMake changes to CMake. Long terms, we
- we'll want to drop this and rely on Wayland extensions which already
- handle focus for us. But for now this will have to do.]
+[ratchanan@ubports.com:
+ - Port QMake changes to CMake.
+ - Rename remaining Unity references to Lomiri.
+ - Uses `XDG_CURRENT_DESKTOP` to detect Lomiri instead of QPA name.
+ - Modify how activation is skipped to be less repititive.
+
+ Long terms, we'll want to drop this and rely on Wayland extensions
+ which already handle focus for us. But for now this will have to do.]
 
 Bug-Ubuntu: https://launchpad.net/bugs/1594863
 Forwarded: not-needed
 Last-Update: 2025-12-15
 ---
  CMakeLists.txt                            |  3 +++
- connection/dbusinputcontextconnection.cpp | 40 ++++++++++++++++++++++++++++++-
+ connection/dbusinputcontextconnection.cpp | 39 +++++++++++++++++++++++++++++++
  connection/dbusinputcontextconnection.h   |  3 +++
- 3 files changed, 45 insertions(+), 1 deletion(-)
+ 3 files changed, 45 insertions(+)
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 6f6f750..379225b 100644
@@ -44,7 +49,7 @@ index 6f6f750..379225b 100644
      target_link_libraries(maliit-connection Wayland::Client PkgConfig::XKBCOMMON)
  endif()
 diff --git a/connection/dbusinputcontextconnection.cpp b/connection/dbusinputcontextconnection.cpp
-index 8182648..58c43fa 100644
+index 8182648..14397e9 100644
 --- a/connection/dbusinputcontextconnection.cpp
 +++ b/connection/dbusinputcontextconnection.cpp
 @@ -17,7 +17,12 @@
@@ -73,17 +78,19 @@ index 8182648..58c43fa 100644
      , mServer(mAddress->connect())
      , mConnectionNumbers()
      , mProxys()
-+    , mUnityFocus(0)
++    , mLomiriFocus(0)
      , lastLanguage()
  {
      connect(mServer.data(), SIGNAL(newConnection(QDBusConnection)), this, SLOT(newConnection(QDBusConnection)));
-@@ -54,11 +62,19 @@ DBusInputContextConnection::DBusInputContextConnection(const QSharedPointer<Mali
+@@ -54,11 +62,21 @@ DBusInputContextConnection::DBusInputContextConnection(const QSharedPointer<Mali
      qDBusRegisterMetaType<Maliit::PreeditTextFormat>();
      qDBusRegisterMetaType<QList<Maliit::PreeditTextFormat> >();
  
-+    if (QGuiApplication::platformName() == "ubuntumirclient" || QGuiApplication::platformName() == "wayland") {
++    const QByteArray xdgCurrentDesktop = qgetenv("XDG_CURRENT_DESKTOP").toLower();
++
++    if (xdgCurrentDesktop.split(':').contains("lomiri")) {
 +        QDBusConnection bus = QDBusConnection::sessionBus();
-+        mUnityFocus = new QDBusInterface(DBusLomiriShellFocusInterface,
++        mLomiriFocus = new QDBusInterface(DBusLomiriShellFocusInterface,
 +                                         DBusLomiriShellFocusPath,
 +                                         DBusLomiriShellFocusInterface, bus);
 +    }
@@ -93,16 +100,15 @@ index 8182648..58c43fa 100644
  
  DBusInputContextConnection::~DBusInputContextConnection()
  {
-+    delete mUnityFocus;
++    delete mLomiriFocus;
  }
  
  void
-@@ -308,7 +324,29 @@ DBusInputContextConnection::connectionNumber()
+@@ -308,6 +326,27 @@ DBusInputContextConnection::connectionNumber()
  
  void DBusInputContextConnection::activateContext()
  {
--    MInputContextConnection::activateContext(connectionNumber());
-+    if (QGuiApplication::platformName() == "ubuntumirclient" || QGuiApplication::platformName() == "wayland") {
++    if (mLomiriFocus) {
 +        // If we're running under Mir verify that the application really
 +        // has focus.
 +        unsigned long pid = 0;
@@ -116,20 +122,18 @@ index 8182648..58c43fa 100644
 +            return;
 +        }
 +
-+        bool focused = mUnityFocus->call("isPidFocused", (unsigned int) pid).arguments().at(0).toBool();
-+        if (focused) {
-+            MInputContextConnection::activateContext(connectionNumber());
-+        } else {
++        bool focused = mLomiriFocus->call("isPidFocused", (unsigned int) pid).arguments().at(0).toBool();
++        if (!focused) {
 +            qWarning() << "Application attempted to activate itself without focus, PID: " << pid;
++            return;
 +        }
-+    } else {
-+        MInputContextConnection::activateContext(connectionNumber());
 +    }
++
+     MInputContextConnection::activateContext(connectionNumber());
  }
  
- void DBusInputContextConnection::showInputMethod()
 diff --git a/connection/dbusinputcontextconnection.h b/connection/dbusinputcontextconnection.h
-index d5b6fac..5257d16 100644
+index d5b6fac..47ce3ee 100644
 --- a/connection/dbusinputcontextconnection.h
 +++ b/connection/dbusinputcontextconnection.h
 @@ -22,6 +22,8 @@
@@ -145,7 +149,7 @@ index d5b6fac..5257d16 100644
      QHash<QString, unsigned int> mConnectionNumbers;
      QHash<unsigned int, ComMeegoInputmethodInputcontext1Interface *> mProxys;
      QHash<unsigned int, QString> mConnections;
-+    QDBusInterface *mUnityFocus;
++    QDBusInterface *mLomiriFocus;
  
      QString lastLanguage;
  };
