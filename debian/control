@@ -1,6 +1,5 @@
 Source: maliit-framework
 Section: libs
-Priority: optional
 Maintainer: Debian UBports Team <team+ubports@tracker.debian.org>
 Uploaders:
  Mike Gabriel <sunweaver@debian.org>,
