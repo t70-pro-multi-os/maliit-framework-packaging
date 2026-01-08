@@ -19,3 +19,4 @@
 0019-Rename-test-to-exe-suffix.patch
 0020-Adapt-DBus-service-exec-call-to-maliit-server-name.patch
 0021-Port-signalmapper-connection-to-Qt6.patch
+2001-obey-lomiri-focus.patch

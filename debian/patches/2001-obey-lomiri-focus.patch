@@ -1,0 +1,155 @@
+From: Michael Sheldon <michael.sheldon@canonical.com>
+Date: Mon, 15 Dec 2025 16:47:52 +0700
+Subject: Verify an application has focus before granting it input
+
+To avoid the possibility of applications claiming input when they're
+not in the foreground we now confirm with unity8 that they really are
+the currently focused application.
+
+[marius@ubports.com: Also obey u8 focus under wayland]
+[guido+gitlab.com@berhoerster.name: Rename com.canonical.Unity.FocusInfo
+ to com.lomiri.Shell.FocusInfo]
+[ratchanan@ubports.com:
+ - Port QMake changes to CMake.
+ - Rename remaining Unity references to Lomiri.
+ - Uses `XDG_CURRENT_DESKTOP` to detect Lomiri instead of QPA name.
+ - Modify how activation is skipped to be less repititive.
+
+ Long terms, we'll want to drop this and rely on Wayland extensions
+ which already handle focus for us. But for now this will have to do.]
+
+Bug-Ubuntu: https://launchpad.net/bugs/1594863
+Forwarded: not-needed
+Last-Update: 2025-12-15
+---
+ CMakeLists.txt                            |  3 +++
+ connection/dbusinputcontextconnection.cpp | 39 +++++++++++++++++++++++++++++++
+ connection/dbusinputcontextconnection.h   |  3 +++
+ 3 files changed, 45 insertions(+)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 6f6f750..379225b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -61,6 +61,8 @@ if(NOT DEFINED QT_MKSPECS_INSTALL_DIR)
+             "Installation directory for Qt 5 mkspecs files [LIB_INSTALL_DIR/qt${QT_VERSION_MAJOR}/mkspecs]")
+ endif()
+ 
++pkg_check_modules(DBus REQUIRED IMPORTED_TARGET dbus-1)
++
+ if(enable-wayland)
+     if (Qt6_FOUND)
+       find_package(Qt6 REQUIRED COMPONENTS WaylandClient WaylandGlobalPrivate)
+@@ -137,6 +139,7 @@ endif()
+ add_library(maliit-connection STATIC ${CONNECTION_SOURCES})
+ target_link_libraries(maliit-connection
+     Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::DBus Qt${QT_VERSION_MAJOR}::Gui maliit-common)
++target_link_libraries(maliit-connection PkgConfig::DBus)
+ if(enable-wayland)
+     target_link_libraries(maliit-connection Wayland::Client PkgConfig::XKBCOMMON)
+ endif()
+diff --git a/connection/dbusinputcontextconnection.cpp b/connection/dbusinputcontextconnection.cpp
+index 8182648..14397e9 100644
+--- a/connection/dbusinputcontextconnection.cpp
++++ b/connection/dbusinputcontextconnection.cpp
+@@ -17,7 +17,12 @@
+ #include "minputmethodcontext1interface_interface.h"
+ #include "dbuscustomarguments.h"
+ 
++#include <dbus/dbus.h>
++
++#include <QGuiApplication>
++#include <QDBusArgument>
+ #include <QDBusConnection>
++#include <QDBusInterface>
+ #include <QDBusMessage>
+ #include <QDBusServer>
+ 
+@@ -36,6 +41,8 @@ const char * const DBusLocalPath("/org/freedesktop/DBus/Local");
+ const char * const DBusLocalInterface("org.freedesktop.DBus.Local");
+ const char * const DisconnectedSignal("Disconnected");
+ 
++const char * const DBusLomiriShellFocusPath("/com/lomiri/Shell/FocusInfo");
++const char * const DBusLomiriShellFocusInterface("com.lomiri.Shell.FocusInfo");
+ }
+ 
+ DBusInputContextConnection::DBusInputContextConnection(const QSharedPointer<Maliit::Server::DBus::Address> &address)
+@@ -44,6 +51,7 @@ DBusInputContextConnection::DBusInputContextConnection(const QSharedPointer<Mali
+     , mServer(mAddress->connect())
+     , mConnectionNumbers()
+     , mProxys()
++    , mLomiriFocus(0)
+     , lastLanguage()
+ {
+     connect(mServer.data(), SIGNAL(newConnection(QDBusConnection)), this, SLOT(newConnection(QDBusConnection)));
+@@ -54,11 +62,21 @@ DBusInputContextConnection::DBusInputContextConnection(const QSharedPointer<Mali
+     qDBusRegisterMetaType<Maliit::PreeditTextFormat>();
+     qDBusRegisterMetaType<QList<Maliit::PreeditTextFormat> >();
+ 
++    const QByteArray xdgCurrentDesktop = qgetenv("XDG_CURRENT_DESKTOP").toLower();
++
++    if (xdgCurrentDesktop.split(':').contains("lomiri")) {
++        QDBusConnection bus = QDBusConnection::sessionBus();
++        mLomiriFocus = new QDBusInterface(DBusLomiriShellFocusInterface,
++                                         DBusLomiriShellFocusPath,
++                                         DBusLomiriShellFocusInterface, bus);
++    }
++
+     new Uiserver1Adaptor(this);
+ }
+ 
+ DBusInputContextConnection::~DBusInputContextConnection()
+ {
++    delete mLomiriFocus;
+ }
+ 
+ void
+@@ -308,6 +326,27 @@ DBusInputContextConnection::connectionNumber()
+ 
+ void DBusInputContextConnection::activateContext()
+ {
++    if (mLomiriFocus) {
++        // If we're running under Mir verify that the application really
++        // has focus.
++        unsigned long pid = 0;
++
++        // HACK: Because we're using a peer-to-peer connection the only way to
++        // get the PID of client is via libdbus and QtDbus doesn't wrap this
++        // functionality (QTBUG-22799), so we have to access the internal
++        // DBusConnection pointer and use libdbus directly.
++        if(!dbus_connection_get_unix_process_id((DBusConnection* )connection().internalPointer(), &pid)) {
++            qWarning() << "Failed to get PID";
++            return;
++        }
++
++        bool focused = mLomiriFocus->call("isPidFocused", (unsigned int) pid).arguments().at(0).toBool();
++        if (!focused) {
++            qWarning() << "Application attempted to activate itself without focus, PID: " << pid;
++            return;
++        }
++    }
++
+     MInputContextConnection::activateContext(connectionNumber());
+ }
+ 
+diff --git a/connection/dbusinputcontextconnection.h b/connection/dbusinputcontextconnection.h
+index d5b6fac..47ce3ee 100644
+--- a/connection/dbusinputcontextconnection.h
++++ b/connection/dbusinputcontextconnection.h
+@@ -22,6 +22,8 @@
+ #include <QDBusVariant>
+ #include <QHash>
+ 
++class QDBusInterface;
++
+ class ComMeegoInputmethodInputcontext1Interface;
+ 
+ class DBusInputContextConnection : public MInputContextConnection,
+@@ -96,6 +98,7 @@ private:
+     QHash<QString, unsigned int> mConnectionNumbers;
+     QHash<unsigned int, ComMeegoInputmethodInputcontext1Interface *> mProxys;
+     QHash<unsigned int, QString> mConnections;
++    QDBusInterface *mLomiriFocus;
+ 
+     QString lastLanguage;
+ };
