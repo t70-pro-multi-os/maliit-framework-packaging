@@ -1,3 +1,16 @@
+maliit-framework (2.3.0-8) unstable; urgency=medium
+
+  * debian/control:
+    + Drop alternative D: maliit-server-qt6-dev. Inappropriate for a purely
+      transitional package.
+    + Drop Priority: field.
+    + Bump Standards-Version: to 4.7.3.
+  * debian/patches:
+    + Add 2001-obey-lomiri-focus.patch. Verify an application has focus before
+      granting it input. (LP:#1594863, CVE-2016-1584).
+
+ -- Mike Gabriel <sunweaver@debian.org>  Thu, 08 Jan 2026 09:05:56 +0100
+
 maliit-framework (2.3.0-7) unstable; urgency=medium
 
   * Upload via NEW (new bin:pkgs introduced).
