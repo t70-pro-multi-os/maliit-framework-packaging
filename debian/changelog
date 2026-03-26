@@ -1,3 +1,10 @@
+maliit-framework (2.3.0-8.1) unstable; urgency=medium
+
+  * Non-maintainer upload.
+  * Fix FTBFS with Qt 6.10. (Closes: #1127890)
+
+ -- Adrian Bunk <bunk@debian.org>  Wed, 25 Mar 2026 14:34:57 +0200
+
 maliit-framework (2.3.0-8) unstable; urgency=medium
 
   * debian/control:

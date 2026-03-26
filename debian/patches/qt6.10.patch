@@ -1,0 +1,33 @@
+Description: Fix FTBFS with Qt 6.10
+Author: Adrian Bunk <bunk@debian.org>
+Bug-Debian: https://bugs.debian.org/1127890
+
+--- maliit-framework-2.3.0.orig/CMakeLists.txt
++++ maliit-framework-2.3.0/CMakeLists.txt
+@@ -65,7 +65,7 @@ pkg_check_modules(DBus REQUIRED IMPORTED
+ 
+ if(enable-wayland)
+     if (Qt6_FOUND)
+-      find_package(Qt6 REQUIRED COMPONENTS WaylandClient WaylandGlobalPrivate)
++      find_package(Qt6 REQUIRED COMPONENTS WaylandClient WaylandGlobalPrivate WaylandClientPrivate)
+     else()
+       find_package(Qt5 5.14 REQUIRED COMPONENTS WaylandClient XkbCommonSupport)
+     endif()
+@@ -138,7 +138,7 @@ endif()
+ 
+ add_library(maliit-connection STATIC ${CONNECTION_SOURCES})
+ target_link_libraries(maliit-connection
+-    Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::DBus Qt${QT_VERSION_MAJOR}::Gui maliit-common)
++    Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::DBus Qt${QT_VERSION_MAJOR}::Gui Qt${QT_VERSION_MAJOR}::GuiPrivate maliit-common)
+ target_link_libraries(maliit-connection PkgConfig::DBus)
+ if(enable-wayland)
+     target_link_libraries(maliit-connection Wayland::Client PkgConfig::XKBCOMMON)
+@@ -348,7 +348,7 @@ if(enable-wayland)
+     add_library(inputpanel-shell MODULE ${INPUT_PANEL_SHELL_SOURCES})
+     target_link_libraries(inputpanel-shell Qt${QT_VERSION_MAJOR}::WaylandClient PkgConfig::XKBCOMMON Wayland::Client)
+     if (Qt6_FOUND)
+-      target_link_libraries(inputpanel-shell Qt${QT_VERSION_MAJOR}::WaylandGlobalPrivate)
++      target_link_libraries(inputpanel-shell Qt${QT_VERSION_MAJOR}::WaylandGlobalPrivate Qt${QT_VERSION_MAJOR}::WaylandClientPrivate)
+       target_include_directories(inputpanel-shell PRIVATE ${Qt6WaylandClient_PRIVATE_INCLUDE_DIRS} ${Qt6WaylandGlobalPrivate_PRIVATE_INCLUDE_DIRS} ${Qt6XkbCommonSupport_PRIVATE_INCLUDE_DIRS})
+     else()
+       target_include_directories(inputpanel-shell PRIVATE ${Qt5WaylandClient_PRIVATE_INCLUDE_DIRS} ${Qt5XkbCommonSupport_PRIVATE_INCLUDE_DIRS})
