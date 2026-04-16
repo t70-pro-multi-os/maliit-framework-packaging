@@ -1,3 +1,12 @@
+maliit-framework (2.3.0-9) unstable; urgency=medium
+
+  * debian/control:
+    + Add B:/R: relation between latest maliit-framework-qt5-dev and maliit-
+      framework-dev (<< 2.3.0-7~). (Closes: #1133990).
+    + Bump Standards-Version: to 4.7.4. No changes needed.
+
+ -- Mike Gabriel <sunweaver@debian.org>  Thu, 16 Apr 2026 11:02:28 +0200
+
 maliit-framework (2.3.0-8.1) unstable; urgency=medium
 
   * Non-maintainer upload.
