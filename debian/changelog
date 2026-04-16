@@ -1,3 +1,9 @@
+maliit-framework (2.3.0-10) unstable; urgency=medium
+
+  * Fix missing Qt 6.10 patch from 2.3.0-8.1 (that was not included in 2.3.0-9).
+
+ -- Mike Gabriel <sunweaver@debian.org>  Thu, 16 Apr 2026 11:05:46 +0200
+
 maliit-framework (2.3.0-9) unstable; urgency=medium
 
   * debian/control:
