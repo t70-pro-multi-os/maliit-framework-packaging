@@ -189,6 +189,8 @@ Multi-Arch: same
 Section: libdevel
 Depends: libmaliit-plugins2 (= ${binary:Version}),
          ${misc:Depends},
+Breaks: maliit-framework-dev (<< 2.3.0-7~),
+Replaces: maliit-framework-dev (<< 2.3.0-7~),
 Description: Maliit Input Method Framework - Development Files (Qt5 version)
  Maliit provides a flexible and cross-platform input method framework.
  It has a plugin-based client-server architecture where applications act
