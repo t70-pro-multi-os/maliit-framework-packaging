@@ -1,6 +1,5 @@
 Source: maliit-framework
 Section: libs
-Priority: optional
 Maintainer: Debian UBports Team <team+ubports@tracker.debian.org>
 Uploaders:
  Mike Gabriel <sunweaver@debian.org>,
@@ -33,7 +32,7 @@ Build-Depends: cmake,
                wayland-protocols,
                xauth,
                xvfb,
-Standards-Version: 4.7.2
+Standards-Version: 4.7.4
 Homepage: https://github.com/maliit/framework
 Vcs-Browser: https://salsa.debian.org/debian/maliit-framework
 Vcs-Git: https://salsa.debian.org/debian/maliit-framework.git
@@ -59,7 +58,7 @@ Package: maliit-framework-dev
 Architecture: any
 Multi-Arch: same
 Section: oldlibs
-Depends: maliit-framework-qt5-dev | maliit-server-qt6-dev,
+Depends: maliit-framework-qt5-dev,
          ${misc:Depends},
 Description: Maliit Input Method Framework - transitional development package
  Maliit provides a flexible and cross-platform input method framework.
@@ -190,6 +189,8 @@ Multi-Arch: same
 Section: libdevel
 Depends: libmaliit-plugins2 (= ${binary:Version}),
          ${misc:Depends},
+Breaks: maliit-framework-dev (<< 2.3.0-7~),
+Replaces: maliit-framework-dev (<< 2.3.0-7~),
 Description: Maliit Input Method Framework - Development Files (Qt5 version)
  Maliit provides a flexible and cross-platform input method framework.
  It has a plugin-based client-server architecture where applications act
