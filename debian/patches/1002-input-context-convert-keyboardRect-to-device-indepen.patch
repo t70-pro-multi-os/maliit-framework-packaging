@@ -1,0 +1,59 @@
+From: Ratchanan Srirattanamet <ratchanan@ubports.com>
+Date: Fri, 31 Jul 2026 01:56:52 +0700
+Subject: input-context: convert keyboardRect to device-independent
+ coordinates
+
+`QInputMethod::keyboardRectangle()` is documented to return rect "in
+window coordinates". This is re-affirmed by the existence of
+`QPlatformInputContext::keyboardRectangle()` (and other static methods)
+which convert rects from `QInputMethod` to native pixels.
+
+Since input method area reported by Maliit server is oblivious to
+client-side scaling, use `QHighDpi`'s facility to convert area to
+device-independent coordinates.
+
+In particular, this fixes LUITK's interaction between dialog and OSK in
+applications which enable Qt's High DPI scaling, which includes most
+applications embeding QtWebEngine and all Qt 6 applications.
+
+Forwarded: no
+Bug-UBports: https://gitlab.com/ubports/development/core/packaging/maliit-framework/-/work_items/1
+Bug-UBports: https://gitlab.com/ubports/development/core/morph-browser/-/work_items/565
+---
+ input-context/minputcontext.cpp | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/input-context/minputcontext.cpp b/input-context/minputcontext.cpp
+index 2ca735f..a476e02 100644
+--- a/input-context/minputcontext.cpp
++++ b/input-context/minputcontext.cpp
+@@ -37,6 +37,8 @@
+ #include <qpa/qplatforminputcontext.h>
+ #include "private/qfactoryloader_p.h"
+ 
++#include "private/qhighdpiscaling_p.h"
++
+ Q_GLOBAL_STATIC_WITH_ARGS(QFactoryLoader, loader,
+   (QPlatformInputContextFactoryInterface_iid, QLatin1String("/platforminputcontexts"), 
+    Qt::CaseInsensitive))
+@@ -87,6 +89,10 @@ MInputContext::MInputContext()
+     connect(&sipHideTimer, SIGNAL(timeout()), SLOT(sendHideInputMethod()));
+ 
+     connectInputMethodServer();
++
++    connect(
++        qApp, &QGuiApplication::focusWindowChanged,
++        this, &QPlatformInputContext::emitKeyboardRectChanged);
+ }
+ 
+ MInputContext::~MInputContext()
+@@ -362,7 +368,8 @@ bool MInputContext::filterEvent(const QEvent *event)
+ 
+ QRectF MInputContext::keyboardRect() const
+ {
+-    return keyboardRectangle;
++    return QHighDpi::fromNativePixels(
++        keyboardRectangle, QGuiApplication::focusWindow());
+ }
+ 
+ bool MInputContext::isAnimating() const
