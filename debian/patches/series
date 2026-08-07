@@ -21,3 +21,4 @@
 0021-Port-signalmapper-connection-to-Qt6.patch
 2001-obey-lomiri-focus.patch
 qt6.10.patch
+1002-input-context-convert-keyboardRect-to-device-indepen.patch
