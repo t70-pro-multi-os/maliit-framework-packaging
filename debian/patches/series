@@ -22,3 +22,6 @@
 2001-obey-lomiri-focus.patch
 qt6.10.patch
 1002-input-context-convert-keyboardRect-to-device-indepen.patch
+1003-connection-split-out-wayland-input-method-transport.patch
+1004-connection-serve-dbus-and-wayland-clients.patch
+1005-select-connection-with-maliit-connection.patch

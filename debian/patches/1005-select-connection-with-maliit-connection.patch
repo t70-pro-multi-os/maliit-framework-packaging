@@ -1,0 +1,143 @@
+Description: Select the input context connection with MALIIT_CONNECTION
+Author: azkali <a.ffcc7@gmail.com>
+Forwarded: no
+
+--- a/connection/connectionfactory.cpp
++++ b/connection/connectionfactory.cpp
+@@ -16,8 +16,12 @@
+ #include "minputcontextconnection.h"
+ #include "dbusinputcontextconnection.h"
+ 
++#include <QDebug>
++#include <QGuiApplication>
++
+ #ifdef HAVE_WAYLAND
+ #include "waylandinputmethodconnection.h"
++#include "dbuswaylandinputcontextconnection.h"
+ #endif
+ 
+ namespace Maliit {
+@@ -43,6 +47,45 @@
+ {
+     return new WaylandInputMethodConnection;
+ }
++
++MInputContextConnection *createDBusAndWaylandConnectionWithDynamicAddress()
++{
++    QSharedPointer<Maliit::Server::DBus::Address> address(new Maliit::Server::DBus::DynamicAddress);
++    return new DBusWaylandInputContextConnection(address);
++}
++
++MInputContextConnection *createDBusAndWaylandConnectionWithFixedAddress(const QString &fixedAddress, bool allowAnonymous)
++{
++    Q_UNUSED(allowAnonymous);
++    QSharedPointer<Maliit::Server::DBus::Address> address(new Maliit::Server::DBus::FixedAddress(fixedAddress));
++    return new DBusWaylandInputContextConnection(address);
++}
++#endif
++
++ConnectionMode connectionModeFromEnvironment()
++{
++#ifdef HAVE_WAYLAND
++    const bool onWayland = QGuiApplication::platformName().startsWith("wayland");
++    const QByteArray mode = qgetenv("MALIIT_CONNECTION");
++
++    if (mode == "dbus") {
++        return ConnectionMode::DBus;
++    } else if (mode == "wayland" || mode == "both") {
++        if (!onWayland) {
++            qWarning() << "MALIIT_CONNECTION=" << mode << "needs a Wayland platform, using D-Bus only";
++            return ConnectionMode::DBus;
++        }
++        return mode == "both" ? ConnectionMode::DBusAndWayland : ConnectionMode::Wayland;
++    } else if (!mode.isEmpty()) {
++        qWarning() << "Unknown MALIIT_CONNECTION value" << mode << ", expected dbus, wayland or both";
++    }
++
++    const QByteArray forceDbus = qgetenv("MALIIT_FORCE_DBUS_CONNECTION");
++    if (onWayland && (forceDbus.isEmpty() || forceDbus == "0")) {
++        return ConnectionMode::Wayland;
++    }
+ #endif
++    return ConnectionMode::DBus;
++}
+ 
+ } // namespace Maliit
+--- a/connection/connectionfactory.h
++++ b/connection/connectionfactory.h
+@@ -28,8 +28,24 @@
+ 
+ #ifdef HAVE_WAYLAND
+ MInputContextConnection *createWestonIMProtocolConnection();
++MInputContextConnection *createDBusAndWaylandConnectionWithDynamicAddress();
++MInputContextConnection *createDBusAndWaylandConnectionWithFixedAddress(const QString &fixedAddress, bool allowAnonymous);
+ #endif
+ 
++enum class ConnectionMode {
++    DBus,
++    Wayland,
++    DBusAndWayland
++};
++
++/*! Picks the input context connection from the environment.
++ *
++ * MALIIT_CONNECTION=dbus|wayland|both selects the connection explicitly.
++ * Without it, MALIIT_FORCE_DBUS_CONNECTION keeps its old meaning. Wayland
++ * connections are only used when running on a Wayland Qt platform.
++ */
++ConnectionMode connectionModeFromEnvironment();
++
+ } // namespace Maliit
+ 
+ #endif // MALIIT_DBUS_CONNECTIONFACTORY_H
+--- a/passthroughserver/main.cpp
++++ b/passthroughserver/main.cpp
+@@ -48,12 +48,22 @@
+ 
+ QSharedPointer<MInputContextConnection> createConnection(const MImServerConnectionOptions &options)
+ {
++    const Maliit::ConnectionMode mode = Maliit::connectionModeFromEnvironment();
++
+ #ifdef HAVE_WAYLAND
+-    auto forceDbus = qgetenv("MALIIT_FORCE_DBUS_CONNECTION");
+-    if (QGuiApplication::platformName().startsWith("wayland") && (forceDbus.isEmpty() || forceDbus == "0")) {
++    if (mode == Maliit::ConnectionMode::Wayland) {
+         return QSharedPointer<MInputContextConnection>(Maliit::createWestonIMProtocolConnection());
+-    } else
++    } else if (mode == Maliit::ConnectionMode::DBusAndWayland) {
++        if (options.overriddenAddress.isEmpty()) {
++            return QSharedPointer<MInputContextConnection>(Maliit::createDBusAndWaylandConnectionWithDynamicAddress());
++        }
++        return QSharedPointer<MInputContextConnection>(Maliit::createDBusAndWaylandConnectionWithFixedAddress(options.overriddenAddress,
++                                                                                                             options.allowAnonymous));
++    }
++#else
++    Q_UNUSED(mode);
+ #endif
++
+     if (options.overriddenAddress.isEmpty()) {
+         return QSharedPointer<MInputContextConnection>(Maliit::DBus::createInputContextConnectionWithDynamicAddress());
+     } else {
+--- a/src/maliit/standaloneinputmethod.cpp
++++ b/src/maliit/standaloneinputmethod.cpp
+@@ -129,14 +129,16 @@
+ 
+ std::unique_ptr<MInputContextConnection> createConnection()
+ {
++    switch (Maliit::connectionModeFromEnvironment()) {
+ #ifdef HAVE_WAYLAND
+-    auto forceDbus = qgetenv("MALIIT_FORCE_DBUS_CONNECTION");
+-    if (QGuiApplication::platformName().startsWith("wayland") && (forceDbus.isEmpty() || forceDbus == "0")) {
++    case Maliit::ConnectionMode::Wayland:
+         return std::unique_ptr<MInputContextConnection>(Maliit::createWestonIMProtocolConnection());
+-    } else
++    case Maliit::ConnectionMode::DBusAndWayland:
++        return std::unique_ptr<MInputContextConnection>(Maliit::createDBusAndWaylandConnectionWithDynamicAddress());
+ #endif
++    default:
+         return std::unique_ptr<MInputContextConnection>(Maliit::DBus::createInputContextConnectionWithDynamicAddress());
+-
++    }
+ }
+ 
+ }
