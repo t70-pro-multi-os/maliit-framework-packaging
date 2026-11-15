@@ -1,2 +1,1 @@
-debian/maliit-framework.sh etc/profile.d/
 debian/xinput/* etc/X11/xinit/xinput.d
