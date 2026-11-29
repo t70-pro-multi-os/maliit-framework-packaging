@@ -1,0 +1,1845 @@
+Description: Show the keyboard on request for windows without a text field
+ Apps without a text-input connection (X11 programs under Xwayland, games,
+ terminals) never activate an input method context, so the on-screen
+ keyboard never came up for them, and had nowhere to send its text.
+ .
+ maliit-server now offers org.maliit.OnScreenKeyboard1 on the session bus
+ (/org/maliit/OnScreenKeyboard: Show, Hide, Toggle; Visible and Forced with
+ StateChanged and PropertiesChanged). Show brings the keyboard up for the
+ focused window: with a text field as usual; without one with a context of
+ its own (plain text, no suggestions, corrections or automatic capitals)
+ whose commits and keys go out through zwp_virtual_keyboard_v1 as key
+ presses of the seat's keymap (Shift and AltGr pressed as keys, the
+ keyboard's Ctrl/Alt/Esc/Tab/F-key row as key combinations). Hangul goes out
+ as the keys of the two-set layout as the keyboard composes it, for the
+ hardware keyboard input method (fcitx5-hangul, switched over its D-Bus
+ controller and switched back afterwards) to compose; a tracker mirrors
+ what the input method committed and composes, so backspaces take keys from
+ the syllable being composed or whole committed characters. Characters the
+ keymap has no key for are left out (logged).
+ .
+ The keyboard leaves this mode when a text field's context is activated
+ (it stays up for it), when it hides itself, and on Hide, which the shell
+ calls when another window gets the focus. keyFromQt also maps Delete,
+ Insert, F1 to F35, Menu, Print, Pause, Backtab and the keypad Enter.
+Author: lexia lim <limlexia@gmail.com>
+Forwarded: no
+Last-Update: 2026-11-29
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -114,10 +114,15 @@ if(enable-wayland)
+          connection/waylandinputmethodconnection.h
+          connection/waylandinputmethodtransport.h
+          connection/dbuswaylandinputcontextconnection.cpp
+-         connection/dbuswaylandinputcontextconnection.h)
++         connection/dbuswaylandinputcontextconnection.h
++         connection/waylandforcedkeyboard.cpp
++         connection/waylandforcedkeyboard.h
++         connection/hangultwoset.cpp
++         connection/hangultwoset.h)
+ 
+     ecm_add_qtwayland_client_protocol(CONNECTION_SOURCES PROTOCOL ${WAYLANDPROTOCOLS_PATH}/unstable/input-method/input-method-unstable-v1.xml BASENAME input-method-unstable-v1)
+     ecm_add_qtwayland_client_protocol(CONNECTION_SOURCES PROTOCOL ${WAYLANDPROTOCOLS_PATH}/unstable/text-input/text-input-unstable-v1.xml BASENAME text-input-unstable-v1)
++    ecm_add_qtwayland_client_protocol(CONNECTION_SOURCES PROTOCOL ${CMAKE_CURRENT_SOURCE_DIR}/connection/virtual-keyboard-unstable-v1.xml BASENAME virtual-keyboard-unstable-v1)
+ 
+     add_definitions(-DHAVE_WAYLAND)
+ endif()
+@@ -589,6 +594,17 @@ if(enable-tests)
+     create_test(ut_mkeyoverride)
+     create_test(ft_exampleplugin)
+     create_test(ft_mimpluginmanager test-stubs ${DUMMY_PLUGINS})
++    if(enable-wayland)
++        add_executable(ut_hangultwoset
++                tests/ut_hangultwoset/ut_hangultwoset.cpp
++                tests/ut_hangultwoset/ut_hangultwoset.h
++                connection/hangultwoset.cpp
++                connection/hangultwoset.h)
++        target_include_directories(ut_hangultwoset PRIVATE connection)
++        target_link_libraries(ut_hangultwoset Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Test)
++        add_test(ut_hangultwoset ut_hangultwoset)
++        set(test_targets ${test_targets} ut_hangultwoset)
++    endif()
+ 
+     file(COPY tests/qmlplugin/helloworld.qml
+          DESTINATION ${CMAKE_BINARY_DIR}/examples/plugins/qml/helloworld)
+--- a/connection/dbuswaylandinputcontextconnection.cpp
++++ b/connection/dbuswaylandinputcontextconnection.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include "dbuswaylandinputcontextconnection.h"
+ #include "waylandinputmethodtransport.h"
++#include "waylandforcedkeyboard.h"
+ 
+ #include <QKeyEvent>
+ 
+@@ -48,8 +49,11 @@ void DBusWaylandInputContextConnection::
+         return;
+     }
+ 
+-    if (!m_transport->context())
++    if (!m_transport->context()) {
++        if (m_transport->forcedKeyboard()->forced())
++            m_transport->forcedKeyboard()->preeditString(string);
+         return;
++    }
+ 
+     MInputContextConnection::sendPreeditString(string, preeditFormats,
+                                                replacementStart, replacementLength,
+@@ -69,8 +73,11 @@ void DBusWaylandInputContextConnection::
+         return;
+     }
+ 
+-    if (!m_transport->context())
++    if (!m_transport->context()) {
++        if (m_transport->forcedKeyboard()->forced())
++            m_transport->forcedKeyboard()->commitString(string);
+         return;
++    }
+ 
+     MInputContextConnection::sendCommitString(string, replaceStart, replaceLength, cursorPos);
+ 
+@@ -86,8 +93,11 @@ void DBusWaylandInputContextConnection::
+         return;
+     }
+ 
+-    if (!m_transport->context())
++    if (!m_transport->context()) {
++        if (m_transport->forcedKeyboard()->forced() && requestType != Maliit::EventRequestSignalOnly)
++            m_transport->forcedKeyboard()->keyEvent(keyEvent);
+         return;
++    }
+ 
+     Maliit::Wayland::InputMethodTransport::Key key;
+     if (!Maliit::Wayland::InputMethodTransport::keyFromQKeyEvent(keyEvent, &key))
+@@ -138,3 +148,15 @@ void DBusWaylandInputContextConnection::
+     // focused: don't leave a half-typed word behind as preedit.
+     m_transport->sendPreeditString(QString(), QList<Maliit::PreeditTextFormat>(), 0, 0, 0, 0);
+ }
++
++void DBusWaylandInputContextConnection::notifyImInitiatedHiding()
++{
++    DBusInputContextConnection::notifyImInitiatedHiding();
++    m_transport->forcedKeyboard()->imInitiatedHiding();
++}
++
++void DBusWaylandInputContextConnection::updateInputMethodArea(const QRegion &region)
++{
++    DBusInputContextConnection::updateInputMethodArea(region);
++    m_transport->forcedKeyboard()->setInputMethodArea(region);
++}
+--- a/connection/dbuswaylandinputcontextconnection.h
++++ b/connection/dbuswaylandinputcontextconnection.h
+@@ -52,6 +52,8 @@ public:
+     virtual QString selection(bool &valid);
+     virtual void setLanguage(const QString &language);
+     virtual void sendActivationLostEvent();
++    virtual void notifyImInitiatedHiding();
++    virtual void updateInputMethodArea(const QRegion &region);
+     //! \reimp_end
+ 
+ private:
+--- /dev/null
++++ b/connection/hangultwoset.cpp
+@@ -0,0 +1,149 @@
++/* * This file is part of Maliit framework *
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License version 2.1 as published by the Free Software Foundation
++ * and appearing in the file LICENSE.LGPL included in the packaging
++ * of this file.
++ */
++
++#include "hangultwoset.h"
++
++namespace {
++
++const ushort SyllableFirst = 0xAC00;
++const ushort SyllableLast = 0xD7A3;
++const ushort JamoFirst = 0x3131; // ㄱ
++const ushort JamoLast = 0x3163;  // ㅣ
++
++// Initial consonants, in the order of the syllable block formula.
++const char * const Initials[19] = {
++    "r", "R", "s", "e", "E", "f", "a", "q", "Q", "t",
++    "T", "d", "w", "W", "c", "z", "x", "v", "g"
++};
++
++// Vowels, compound ones as the two keys they are typed with.
++const char * const Medials[21] = {
++    "k", "o", "i", "O", "j", "p", "u", "P", "h", "hk",
++    "ho", "hl", "y", "n", "nj", "np", "nl", "b", "m", "ml",
++    "l"
++};
++
++// Final consonants; the first one is none.
++const char * const Finals[28] = {
++    "", "r", "R", "rt", "s", "sw", "sg", "e", "f", "fr",
++    "fa", "fq", "ft", "fx", "fv", "fg", "a", "q", "qt", "t",
++    "T", "d", "w", "c", "z", "x", "v", "g"
++};
++
++// Compatibility jamo U+3131 (ㄱ) to U+3163 (ㅣ).
++const char * const Jamo[JamoLast - JamoFirst + 1] = {
++    "r", "R", "rt", "s", "sw", "sg", "e", "E", "f", "fr",   // ㄱ ㄲ ㄳ ㄴ ㄵ ㄶ ㄷ ㄸ ㄹ ㄺ
++    "fa", "fq", "ft", "fx", "fv", "fg", "a", "q", "Q", "qt", // ㄻ ㄼ ㄽ ㄾ ㄿ ㅀ ㅁ ㅂ ㅃ ㅄ
++    "t", "T", "d", "w", "W", "c", "z", "x", "v", "g",        // ㅅ ㅆ ㅇ ㅈ ㅉ ㅊ ㅋ ㅌ ㅍ ㅎ
++    "k", "o", "i", "O", "j", "p", "u", "P", "h", "hk",       // ㅏ ㅐ ㅑ ㅒ ㅓ ㅔ ㅕ ㅖ ㅗ ㅘ
++    "ho", "hl", "y", "n", "nj", "np", "nl", "b", "m", "ml",  // ㅙ ㅚ ㅛ ㅜ ㅝ ㅞ ㅟ ㅠ ㅡ ㅢ
++    "l"                                                      // ㅣ
++};
++
++int commonPrefix(const QString &a, const QString &b)
++{
++    int i = 0;
++    const int n = qMin(a.size(), b.size());
++    while (i < n && a.at(i) == b.at(i))
++        ++i;
++    return i;
++}
++
++} // unnamed namespace
++
++namespace Maliit {
++namespace Hangul {
++
++bool isHangul(QChar c)
++{
++    const ushort u = c.unicode();
++    return (u >= SyllableFirst && u <= SyllableLast) || (u >= JamoFirst && u <= JamoLast);
++}
++
++QString twoSetKeys(QChar c)
++{
++    const ushort u = c.unicode();
++    if (u >= SyllableFirst && u <= SyllableLast) {
++        const int s = u - SyllableFirst;
++        return QLatin1String(Initials[s / (21 * 28)])
++             + QLatin1String(Medials[(s % (21 * 28)) / 28])
++             + QLatin1String(Finals[s % 28]);
++    }
++    if (u >= JamoFirst && u <= JamoLast)
++        return QLatin1String(Jamo[u - JamoFirst]);
++    return QString();
++}
++
++QString twoSetKeys(const QString &text)
++{
++    QString keys;
++    for (const QChar c : text)
++        keys += twoSetKeys(c);
++    return keys;
++}
++
++KeyTracker::Edit KeyTracker::preedit(const QString &text)
++{
++    return update(m_base + text);
++}
++
++KeyTracker::Edit KeyTracker::commit(const QString &text)
++{
++    const Edit edit = update(m_base + text);
++    m_base += text;
++    return edit;
++}
++
++int KeyTracker::backspacesForLastCharacter() const
++{
++    return m_composing.isEmpty() ? 1 : twoSetKeys(m_composing).size();
++}
++
++void KeyTracker::reset()
++{
++    m_base.clear();
++    m_committed.clear();
++    m_composing.clear();
++}
++
++KeyTracker::Edit KeyTracker::update(const QString &text)
++{
++    Edit edit;
++    const QString composingKeys = twoSetKeys(m_composing);
++
++    if (text.startsWith(m_committed)) {
++        // The committed part stays; the syllable being composed changes
++        // (usually it grows by a key) and may give way to more syllables.
++        const QString rest = text.mid(m_committed.size());
++        const QString restKeys = twoSetKeys(rest);
++        const int keep = commonPrefix(composingKeys, restKeys);
++        edit.backspaces = composingKeys.size() - keep;
++        edit.keys = restKeys.mid(keep);
++        if (!rest.isEmpty())
++            m_committed += rest.left(rest.size() - 1);
++        m_composing = rest.right(1);
++        return edit;
++    }
++
++    // The text changed inside what the input method committed: delete the
++    // syllable it composes key by key, then the committed characters from
++    // the first difference on, and type the rest afresh.
++    const int keep = commonPrefix(m_committed, text);
++    edit.backspaces = composingKeys.size() + (m_committed.size() - keep);
++    m_committed.truncate(keep);
++    const QString rest = text.mid(keep);
++    edit.keys = twoSetKeys(rest);
++    if (!rest.isEmpty())
++        m_committed += rest.left(rest.size() - 1);
++    m_composing = rest.right(1);
++    return edit;
++}
++
++} // namespace Hangul
++} // namespace Maliit
+--- /dev/null
++++ b/connection/hangultwoset.h
+@@ -0,0 +1,73 @@
++/* * This file is part of Maliit framework *
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License version 2.1 as published by the Free Software Foundation
++ * and appearing in the file LICENSE.LGPL included in the packaging
++ * of this file.
++ */
++
++#ifndef MALIIT_HANGUL_TWO_SET_H
++#define MALIIT_HANGUL_TWO_SET_H
++
++#include <QString>
++
++namespace Maliit {
++namespace Hangul {
++
++//! Whether \a c is a precomposed Hangul syllable or a Hangul compatibility jamo.
++bool isHangul(QChar c);
++
++//! The keys of the standard Korean two-set layout (KS X 5002), as the Latin
++//! letters on them, that type \a c on a two-set Hangul input method; empty
++//! when \a c is not Hangul. 한 is "gks", ㅘ is "hk", ㄲ is "R".
++QString twoSetKeys(QChar c);
++QString twoSetKeys(const QString &text);
++
++/*!
++ * Has a two-set Hangul input method (libhangul: fcitx5-hangul, ibus-hangul)
++ * show the Hangul an on-screen keyboard composes, by typing the keys the
++ * text is made of.
++ *
++ * The keyboard composes syllables itself and gives its text as preedit and
++ * commits. The input method composes them again from the keys: it commits
++ * every syllable but the last, which it composes until a key that is no
++ * jamo. A backspace takes the last key back from the syllable it composes,
++ * or deletes a whole committed character. The tracker mirrors that state
++ * and works out the backspaces and keys that turn the input method's text
++ * into the keyboard's.
++ */
++class KeyTracker
++{
++public:
++    struct Edit {
++        int backspaces = 0;
++        QString keys;
++    };
++
++    //! The keyboard's preedit is now \a text (Hangul only).
++    Edit preedit(const QString &text);
++    //! The keyboard committed \a text (Hangul only); its preedit is empty.
++    Edit commit(const QString &text);
++    //! Backspaces that delete the last character the input method shows:
++    //! the keys of the syllable it composes, or one.
++    int backspacesForLastCharacter() const;
++    //! A key that is no jamo ended the composition (the input method
++    //! committed its syllable), or the keyboard went away.
++    void reset();
++
++    QString committed() const { return m_committed; }
++    QString composing() const { return m_composing; }
++
++private:
++    Edit update(const QString &text);
++
++    QString m_base;      // Hangul the keyboard committed since the last reset
++    QString m_committed; // what the input method committed of it
++    QString m_composing; // the syllable the input method composes (0 or 1 character)
++};
++
++} // namespace Hangul
++} // namespace Maliit
++
++#endif // MALIIT_HANGUL_TWO_SET_H
+--- /dev/null
++++ b/connection/virtual-keyboard-unstable-v1.xml
+@@ -0,0 +1,113 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="virtual_keyboard_unstable_v1">
++  <copyright>
++    Copyright © 2008-2011  Kristian Høgsberg
++    Copyright © 2010-2013  Intel Corporation
++    Copyright © 2012-2013  Collabora, Ltd.
++    Copyright © 2018       Purism SPC
++
++    Permission is hereby granted, free of charge, to any person obtaining a
++    copy of this software and associated documentation files (the "Software"),
++    to deal in the Software without restriction, including without limitation
++    the rights to use, copy, modify, merge, publish, distribute, sublicense,
++    and/or sell copies of the Software, and to permit persons to whom the
++    Software is furnished to do so, subject to the following conditions:
++
++    The above copyright notice and this permission notice (including the next
++    paragraph) shall be included in all copies or substantial portions of the
++    Software.
++
++    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++    DEALINGS IN THE SOFTWARE.
++  </copyright>
++
++  <interface name="zwp_virtual_keyboard_v1" version="1">
++    <description summary="virtual keyboard">
++      The virtual keyboard provides an application with requests which emulate
++      the behaviour of a physical keyboard.
++
++      This interface can be used by clients on its own to provide raw input
++      events, or it can accompany the input method protocol.
++    </description>
++
++    <request name="keymap">
++      <description summary="keyboard mapping">
++        Provide a file descriptor to the compositor which can be
++        memory-mapped to provide a keyboard mapping description.
++
++        Format carries a value from the keymap_format enumeration.
++      </description>
++      <arg name="format" type="uint" summary="keymap format"/>
++      <arg name="fd" type="fd" summary="keymap file descriptor"/>
++      <arg name="size" type="uint" summary="keymap size, in bytes"/>
++    </request>
++
++    <enum name="error">
++      <entry name="no_keymap" value="0" summary="No keymap was set"/>
++    </enum>
++
++    <request name="key">
++      <description summary="key event">
++        A key was pressed or released.
++        The time argument is a timestamp with millisecond granularity, with an
++        undefined base. All requests regarding a single object must share the
++        same clock.
++
++        Keymap must be set before issuing this request.
++
++        State carries a value from the key_state enumeration.
++      </description>
++      <arg name="time" type="uint" summary="timestamp with millisecond granularity"/>
++      <arg name="key" type="uint" summary="key that produced the event"/>
++      <arg name="state" type="uint" summary="physical state of the key"/>
++    </request>
++
++    <request name="modifiers">
++      <description summary="modifier and group state">
++        Notifies the compositor that the modifier and/or group state has
++        changed, and it should update state.
++
++        The client should use wl_keyboard.modifiers event to synchronize its
++        internal state with seat state.
++
++        Keymap must be set before issuing this request.
++      </description>
++      <arg name="mods_depressed" type="uint" summary="depressed modifiers"/>
++      <arg name="mods_latched" type="uint" summary="latched modifiers"/>
++      <arg name="mods_locked" type="uint" summary="locked modifiers"/>
++      <arg name="group" type="uint" summary="keyboard layout"/>
++    </request>
++
++    <request name="destroy" type="destructor" since="1">
++      <description summary="destroy the virtual keyboard keyboard object"/>
++    </request>
++  </interface>
++
++  <interface name="zwp_virtual_keyboard_manager_v1" version="1">
++    <description summary="virtual keyboard manager">
++      A virtual keyboard manager allows an application to provide keyboard
++      input events as if they came from a physical keyboard.
++    </description>
++
++    <enum name="error">
++      <entry name="unauthorized" value="0" summary="client not authorized to use the interface"/>
++    </enum>
++
++    <request name="create_virtual_keyboard">
++      <description summary="Create a new virtual keyboard">
++        Creates a new virtual keyboard associated to a seat.
++
++        If the compositor enables a keyboard to perform arbitrary actions, it
++        should present an error when an untrusted client requests a new
++        keyboard.
++      </description>
++      <arg name="seat" type="object" interface="wl_seat"/>
++      <arg name="id" type="new_id" interface="zwp_virtual_keyboard_v1"/>
++    </request>
++  </interface>
++</protocol>
+--- /dev/null
++++ b/connection/waylandforcedkeyboard.cpp
+@@ -0,0 +1,788 @@
++/* * This file is part of Maliit framework *
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License version 2.1 as published by the Free Software Foundation
++ * and appearing in the file LICENSE.LGPL included in the packaging
++ * of this file.
++ */
++
++#include "waylandforcedkeyboard.h"
++#include "minputcontextconnection.h"
++
++#include <maliit/namespace.h>
++#include <qwayland-virtual-keyboard-unstable-v1.h>
++
++#include <QDBusConnection>
++#include <QDBusError>
++#include <QDBusMessage>
++#include <QKeyEvent>
++#include <QLoggingCategory>
++#include <QThread>
++
++#include <chrono>
++#include <cstring>
++#include <sys/mman.h>
++#include <unistd.h>
++
++Q_DECLARE_LOGGING_CATEGORY(lcWaylandConnection)
++
++namespace {
++
++const char * const ServiceName = "org.maliit.OnScreenKeyboard";
++const char * const ObjectPath = "/org/maliit/OnScreenKeyboard";
++const char * const InterfaceName = "org.maliit.OnScreenKeyboard1";
++
++// The hardware keyboard input method, which composes Hangul from keys.
++const char * const InputMethodService = "org.fcitx.Fcitx5";
++const char * const InputMethodPath = "/controller";
++const char * const InputMethodInterface = "org.fcitx.Fcitx.Controller1";
++
++// Time for a key to go from the compositor through Xwayland and XIM to the
++// input method: switching it between Latin and Hangul sooner could overtake
++// keys typed before the switch.
++const int KeyFlightMs = 120;
++
++// Same attribute names as in minputcontextconnection.cpp
++const char * const FocusStateAttribute = "focusState";
++const char * const ContentTypeAttribute = "contentType";
++const char * const CorrectionAttribute = "correctionEnabled";
++const char * const PredictionAttribute = "predictionEnabled";
++const char * const AutoCapitalizationAttribute = "autocapitalizationEnabled";
++const char * const HiddenTextAttribute = "hiddenText";
++const char * const HasSelectionAttribute = "hasSelection";
++
++uint32_t timestamp()
++{
++    using namespace std::chrono;
++    return uint32_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
++}
++
++bool isLatinLetter(uint u)
++{
++    return (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z');
++}
++
++void handleSeatCapabilities(void *data, wl_seat *, uint32_t capabilities)
++{
++    static_cast<Maliit::Wayland::ForcedKeyboard *>(data)->seatCapabilities(capabilities);
++}
++
++void handleSeatName(void *, wl_seat *, const char *)
++{
++}
++
++const wl_seat_listener seatListener = {
++    handleSeatCapabilities,
++    handleSeatName
++};
++
++void handleKeymap(void *data, wl_keyboard *, uint32_t format, int32_t fd, uint32_t size)
++{
++    QByteArray text;
++    if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && size > 0) {
++        void *map = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
++        if (map != MAP_FAILED) {
++            const char *chars = static_cast<const char *>(map);
++            text = QByteArray(chars, int(strnlen(chars, size)));
++            munmap(map, size);
++        }
++    }
++    close(fd);
++    if (!text.isEmpty())
++        static_cast<Maliit::Wayland::ForcedKeyboard *>(data)->setSeatKeymap(text);
++}
++
++void handleEnter(void *, wl_keyboard *, uint32_t, wl_surface *, wl_array *)
++{
++}
++
++void handleLeave(void *, wl_keyboard *, uint32_t, wl_surface *)
++{
++}
++
++void handleKey(void *, wl_keyboard *, uint32_t, uint32_t, uint32_t, uint32_t)
++{
++}
++
++void handleModifiers(void *, wl_keyboard *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t)
++{
++}
++
++void handleRepeatInfo(void *, wl_keyboard *, int32_t, int32_t)
++{
++}
++
++const wl_keyboard_listener keyboardListener = {
++    handleKeymap,
++    handleEnter,
++    handleLeave,
++    handleKey,
++    handleModifiers,
++    handleRepeatInfo
++};
++
++} // unnamed namespace
++
++namespace Maliit {
++namespace Wayland {
++
++xkb_keysym_t keysymFromQtKey(int qtKey)
++{
++    switch (qtKey) {
++    case Qt::Key_Escape:
++        return XKB_KEY_Escape;
++    case Qt::Key_Tab:
++        return XKB_KEY_Tab;
++    case Qt::Key_Backtab:
++        return XKB_KEY_ISO_Left_Tab;
++    case Qt::Key_Backspace:
++        return XKB_KEY_BackSpace;
++    case Qt::Key_Return:
++        return XKB_KEY_Return;
++    case Qt::Key_Enter:
++        return XKB_KEY_KP_Enter;
++    case Qt::Key_Insert:
++        return XKB_KEY_Insert;
++    case Qt::Key_Delete:
++        return XKB_KEY_Delete;
++    case Qt::Key_Pause:
++        return XKB_KEY_Pause;
++    case Qt::Key_Print:
++        return XKB_KEY_Print;
++    case Qt::Key_SysReq:
++        return XKB_KEY_Sys_Req;
++    case Qt::Key_Home:
++        return XKB_KEY_Home;
++    case Qt::Key_End:
++        return XKB_KEY_End;
++    case Qt::Key_Left:
++        return XKB_KEY_Left;
++    case Qt::Key_Up:
++        return XKB_KEY_Up;
++    case Qt::Key_Right:
++        return XKB_KEY_Right;
++    case Qt::Key_Down:
++        return XKB_KEY_Down;
++    case Qt::Key_PageUp:
++        return XKB_KEY_Prior;
++    case Qt::Key_PageDown:
++        return XKB_KEY_Next;
++    case Qt::Key_Menu:
++        return XKB_KEY_Menu;
++    default:
++        if (qtKey >= Qt::Key_F1 && qtKey <= Qt::Key_F35) {
++            return XKB_KEY_F1 + (qtKey - Qt::Key_F1);
++        }
++        if (qtKey >= Qt::Key_Space && qtKey <= Qt::Key_ydiaeresis) {
++            return qtKey;
++        }
++        return XKB_KEY_NoSymbol;
++    }
++}
++
++ForcedKeyboard::ForcedKeyboard(MInputContextConnection *owner, unsigned int connectionId,
++                               wl_display *display, std::function<bool()> hasContext)
++    : QObject()
++    , m_owner(owner)
++    , m_connectionId(connectionId)
++    , m_display(display)
++    , m_hasContext(std::move(hasContext))
++    , m_xkbContext(xkb_context_new(XKB_CONTEXT_NO_FLAGS))
++{
++    new OnScreenKeyboardAdaptor(this);
++
++    QDBusConnection bus = QDBusConnection::sessionBus();
++    if (!bus.registerObject(QString::fromLatin1(ObjectPath), this)
++        || !bus.registerService(QString::fromLatin1(ServiceName))) {
++        qCWarning(lcWaylandConnection) << "Cannot offer" << ServiceName << "on the session bus:"
++                                       << bus.lastError().message();
++    }
++}
++
++ForcedKeyboard::~ForcedKeyboard()
++{
++    QDBusConnection bus = QDBusConnection::sessionBus();
++    bus.unregisterService(QString::fromLatin1(ServiceName));
++    bus.unregisterObject(QString::fromLatin1(ObjectPath));
++
++    if (m_keyboard) {
++        releasePressedKeys();
++        m_keyboard->destroy();
++    }
++    if (m_seatKeyboard)
++        wl_keyboard_destroy(m_seatKeyboard);
++    if (m_seat)
++        wl_seat_destroy(m_seat);
++    if (m_keymap)
++        xkb_keymap_unref(m_keymap);
++    if (m_xkbContext)
++        xkb_context_unref(m_xkbContext);
++}
++
++void ForcedKeyboard::bindSeat(wl_registry *registry, uint32_t name, uint32_t version)
++{
++    if (m_seat)
++        return;
++    m_seat = static_cast<wl_seat *>(wl_registry_bind(registry, name, &wl_seat_interface, qMin(version, 5u)));
++    wl_seat_add_listener(m_seat, &seatListener, this);
++}
++
++void ForcedKeyboard::bindVirtualKeyboardManager(wl_registry *registry, uint32_t name, uint32_t version)
++{
++    Q_UNUSED(version);
++    if (m_manager)
++        return;
++    m_manager.reset(new QtWayland::zwp_virtual_keyboard_manager_v1(registry, int(name), 1));
++}
++
++void ForcedKeyboard::seatCapabilities(uint32_t capabilities)
++{
++    // The seat's keyboard tells the keymap the compositor gives clients; that
++    // is the map they read our key codes with.
++    if ((capabilities & WL_SEAT_CAPABILITY_KEYBOARD) && !m_seatKeyboard) {
++        m_seatKeyboard = wl_seat_get_keyboard(m_seat);
++        wl_keyboard_add_listener(m_seatKeyboard, &keyboardListener, this);
++    }
++}
++
++void ForcedKeyboard::setSeatKeymap(const QByteArray &text)
++{
++    if (m_keymapFromSeat && text == m_keymapText)
++        return;
++    xkb_keymap *keymap = xkb_keymap_new_from_buffer(m_xkbContext, text.constData(), size_t(text.size()),
++                                                    XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
++    if (!keymap) {
++        qCWarning(lcWaylandConnection) << "Cannot compile the seat's keymap";
++        return;
++    }
++    m_keymapFromSeat = true;
++    useKeymap(keymap, text);
++    if (m_keyboard)
++        uploadKeymap();
++}
++
++void ForcedKeyboard::useKeymap(xkb_keymap *keymap, const QByteArray &text)
++{
++    releasePressedKeys();
++    if (m_keymap)
++        xkb_keymap_unref(m_keymap);
++    m_keymap = keymap;
++    m_keymapText = text;
++
++    m_strokes.clear();
++    m_shiftKey = m_controlKey = m_altKey = m_superKey = m_level3Key = 0;
++
++    const xkb_keycode_t first = xkb_keymap_min_keycode(keymap);
++    const xkb_keycode_t last = xkb_keymap_max_keycode(keymap);
++
++    // The modifier keys, by their first level.
++    for (xkb_keycode_t key = first; key <= last; ++key) {
++        const xkb_keysym_t *syms = nullptr;
++        if (xkb_keymap_key_get_syms_by_level(keymap, key, 0, 0, &syms) != 1)
++            continue;
++        switch (syms[0]) {
++        case XKB_KEY_Shift_L: if (!m_shiftKey) m_shiftKey = key; break;
++        case XKB_KEY_Control_L: if (!m_controlKey) m_controlKey = key; break;
++        case XKB_KEY_Alt_L: if (!m_altKey) m_altKey = key; break;
++        case XKB_KEY_Super_L: if (!m_superKey) m_superKey = key; break;
++        case XKB_KEY_ISO_Level3_Shift: if (!m_level3Key) m_level3Key = key; break;
++        default: break;
++        }
++    }
++
++    const xkb_mod_index_t shift = xkb_keymap_mod_get_index(keymap, XKB_MOD_NAME_SHIFT);
++    const xkb_mod_index_t mod5 = xkb_keymap_mod_get_index(keymap, "Mod5");
++    const xkb_mod_mask_t shiftMask = shift == XKB_MOD_INVALID ? 0 : (1u << shift);
++    const xkb_mod_mask_t level3Mask = mod5 == XKB_MOD_INVALID ? 0 : (1u << mod5);
++
++    // Every keysym of the first layout, with the fewest modifiers it takes.
++    for (xkb_keycode_t key = first; key <= last; ++key) {
++        const xkb_level_index_t levels = xkb_keymap_num_levels_for_key(keymap, key, 0);
++        for (xkb_level_index_t level = 0; level < levels; ++level) {
++            const xkb_keysym_t *syms = nullptr;
++            if (xkb_keymap_key_get_syms_by_level(keymap, key, 0, level, &syms) != 1)
++                continue;
++            xkb_mod_mask_t masks[16];
++            size_t count = xkb_keymap_key_get_mods_for_level(keymap, key, 0, level, masks, 16);
++            if (count == 0 && level == 0) {
++                masks[0] = 0;
++                count = 1;
++            }
++            for (size_t i = 0; i < count; ++i) {
++                const xkb_mod_mask_t mask = masks[i];
++                if (mask & ~(shiftMask | level3Mask))
++                    continue; // Lock, NumLock, Control...: not for typing a character
++                Stroke s;
++                s.keycode = key;
++                if (mask & shiftMask) {
++                    if (!m_shiftKey)
++                        continue;
++                    s.modifiers.append(m_shiftKey);
++                }
++                if (mask & level3Mask) {
++                    if (!m_level3Key)
++                        continue;
++                    s.modifiers.append(m_level3Key);
++                }
++                auto known = m_strokes.constFind(syms[0]);
++                if (known == m_strokes.constEnd() || known->modifiers.size() > s.modifiers.size())
++                    m_strokes.insert(syms[0], s);
++                break;
++            }
++        }
++    }
++}
++
++bool ForcedKeyboard::ensureVirtualKeyboard()
++{
++    if (m_keyboard)
++        return true;
++    if (!m_manager || !m_seat)
++        return false;
++
++    if (!m_keymap) {
++        // No keymap from the seat (yet): the default one, as the compositor
++        // builds it from the same names.
++        xkb_rule_names names = {nullptr, nullptr, nullptr, nullptr, nullptr};
++        xkb_keymap *keymap = xkb_keymap_new_from_names(m_xkbContext, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
++        if (!keymap)
++            return false;
++        char *text = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
++        useKeymap(keymap, QByteArray(text));
++        free(text);
++    }
++
++    m_keyboard.reset(new QtWayland::zwp_virtual_keyboard_v1(m_manager->create_virtual_keyboard(m_seat)));
++    uploadKeymap();
++    return true;
++}
++
++void ForcedKeyboard::uploadKeymap()
++{
++    // The keymap goes in a file the compositor maps, its final NUL included.
++    const int fd = memfd_create("maliit-keymap", MFD_CLOEXEC);
++    if (fd < 0) {
++        qCWarning(lcWaylandConnection) << "Cannot create the keymap file:" << strerror(errno);
++        return;
++    }
++    const QByteArray data = m_keymapText + '\0';
++    if (write(fd, data.constData(), size_t(data.size())) != data.size()) {
++        qCWarning(lcWaylandConnection) << "Cannot write the keymap file:" << strerror(errno);
++        close(fd);
++        return;
++    }
++    m_keyboard->keymap(WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, uint32_t(data.size()));
++    close(fd);
++    flush();
++}
++
++bool ForcedKeyboard::stroke(xkb_keysym_t sym, Qt::KeyboardModifiers modifiers, Stroke *out) const
++{
++    auto found = m_strokes.constFind(sym);
++    if (found == m_strokes.constEnd())
++        return false;
++    *out = *found;
++    auto add = [out](xkb_keycode_t key) {
++        if (key && !out->modifiers.contains(key))
++            out->modifiers.prepend(key);
++    };
++    if (modifiers & Qt::ShiftModifier)
++        add(m_shiftKey);
++    if (modifiers & Qt::MetaModifier)
++        add(m_superKey);
++    if (modifiers & Qt::AltModifier)
++        add(m_altKey);
++    if (modifiers & Qt::ControlModifier)
++        add(m_controlKey);
++    return true;
++}
++
++void ForcedKeyboard::sendKey(xkb_keycode_t keycode, bool pressed)
++{
++    // wl_keyboard key codes are evdev codes, xkb's minus 8.
++    m_keyboard->key(timestamp(), keycode - 8,
++                    pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
++    m_sinceKey.start();
++}
++
++void ForcedKeyboard::press(const Stroke &s)
++{
++    for (xkb_keycode_t modifier : s.modifiers)
++        sendKey(modifier, true);
++    sendKey(s.keycode, true);
++}
++
++void ForcedKeyboard::release(const Stroke &s)
++{
++    sendKey(s.keycode, false);
++    for (int i = s.modifiers.size() - 1; i >= 0; --i)
++        sendKey(s.modifiers.at(i), false);
++}
++
++void ForcedKeyboard::tap(const Stroke &s)
++{
++    press(s);
++    release(s);
++}
++
++void ForcedKeyboard::flush()
++{
++    if (m_display)
++        wl_display_flush(m_display);
++}
++
++bool ForcedKeyboard::show()
++{
++    if (m_hasContext()) {
++        // A text field has the focus: the keyboard serves it as usual.
++        m_owner->showInputMethod(m_connectionId);
++        return true;
++    }
++
++    if (!m_forced) {
++        if (!ensureVirtualKeyboard()) {
++            qCWarning(lcWaylandConnection) << "The compositor offers maliit-server no"
++                                           << "zwp_virtual_keyboard_manager_v1: cannot type into a"
++                                           << "window without a text field";
++            return false;
++        }
++        m_forced = true;
++        m_hangul.reset();
++        m_inputMethod = m_inputMethodBefore = InputMethodUnknown;
++
++        // Plain text, typed key by key: no word suggestions, corrections or
++        // automatic capitals, which would work on text the keyboard cannot see.
++        QVariantMap state;
++        state[FocusStateAttribute] = true;
++        state[ContentTypeAttribute] = Maliit::FreeTextContentType;
++        state[CorrectionAttribute] = false;
++        state[PredictionAttribute] = false;
++        state[AutoCapitalizationAttribute] = false;
++        state[HiddenTextAttribute] = false;
++        state[HasSelectionAttribute] = false;
++        m_owner->activateContext(m_connectionId);
++        m_owner->updateWidgetInformation(m_connectionId, state, true);
++        emitStateChanged();
++    }
++    m_owner->showInputMethod(m_connectionId);
++    return true;
++}
++
++void ForcedKeyboard::hide()
++{
++    if (m_forced) {
++        leave(true);
++        return;
++    }
++    if (m_hasContext())
++        m_owner->hideInputMethod(m_connectionId);
++}
++
++void ForcedKeyboard::toggle()
++{
++    if (m_forced || m_visible)
++        hide();
++    else
++        show();
++}
++
++void ForcedKeyboard::leave(bool hideKeyboard)
++{
++    releasePressedKeys();
++    restoreInputMethod();
++    m_hangul.reset();
++    m_forced = false;
++
++    if (hideKeyboard) {
++        // As when a text field's context goes away
++        QVariantMap state;
++        state[FocusStateAttribute] = false;
++        m_owner->updateWidgetInformation(m_connectionId, state, true);
++        m_owner->hideInputMethod(m_connectionId);
++        m_owner->handleDisconnection(m_connectionId);
++    }
++    emitStateChanged();
++}
++
++void ForcedKeyboard::contextActivated()
++{
++    // The text field takes the keyboard over, which stays up.
++    if (m_forced)
++        leave(false);
++}
++
++void ForcedKeyboard::imInitiatedHiding()
++{
++    if (m_forced)
++        leave(true);
++}
++
++void ForcedKeyboard::setInputMethodArea(const QRegion &region)
++{
++    const bool visible = !region.isEmpty();
++    if (visible == m_visible)
++        return;
++    m_visible = visible;
++    emitStateChanged();
++}
++
++void ForcedKeyboard::emitStateChanged()
++{
++    Q_EMIT stateChanged(m_visible, m_forced);
++
++    QVariantMap changed;
++    changed.insert(QStringLiteral("Visible"), m_visible);
++    changed.insert(QStringLiteral("Forced"), m_forced);
++    QDBusMessage signal = QDBusMessage::createSignal(QString::fromLatin1(ObjectPath),
++                                                     QStringLiteral("org.freedesktop.DBus.Properties"),
++                                                     QStringLiteral("PropertiesChanged"));
++    signal << QString::fromLatin1(InterfaceName) << changed << QStringList();
++    QDBusConnection::sessionBus().send(signal);
++}
++
++void ForcedKeyboard::commitString(const QString &text)
++{
++    if (!m_keyboard)
++        return;
++
++    QString hangul;
++    const QVector<uint> characters = text.toUcs4();
++    for (uint u : characters) {
++        if (u <= 0xFFFF && Maliit::Hangul::isHangul(QChar(ushort(u)))) {
++            hangul += QChar(ushort(u));
++            continue;
++        }
++        if (!hangul.isEmpty()) {
++            typeHangul(m_hangul.commit(hangul));
++            hangul.clear();
++        }
++        typeCharacter(u);
++    }
++    if (!hangul.isEmpty())
++        typeHangul(m_hangul.commit(hangul));
++    flush();
++}
++
++void ForcedKeyboard::preeditString(const QString &text)
++{
++    if (!m_keyboard)
++        return;
++
++    // Hangul is typed as it is composed, for the input method to show; any
++    // other preedit is typed when the keyboard commits it.
++    for (const QChar c : text) {
++        if (!Maliit::Hangul::isHangul(c))
++            return;
++    }
++    typeHangul(m_hangul.preedit(text));
++    flush();
++}
++
++void ForcedKeyboard::keyEvent(const QKeyEvent &event)
++{
++    if (!m_keyboard)
++        return;
++
++    const Qt::KeyboardModifiers modifiers = event.modifiers() & ~Qt::KeypadModifier;
++    xkb_keysym_t sym = keysymFromQtKey(event.key());
++    if (event.key() >= Qt::Key_A && event.key() <= Qt::Key_Z && !(modifiers & Qt::ShiftModifier)) {
++        // Qt names letter keys by their capital: Ctrl+C is Key_C.
++        sym = XKB_KEY_a + (event.key() - Qt::Key_A);
++    }
++    if (sym == XKB_KEY_NoSymbol) {
++        qCWarning(lcWaylandConnection) << "No key for Qt::Key" << event.key();
++        return;
++    }
++
++    if (event.type() == QEvent::KeyPress) {
++        Stroke s;
++        if (!stroke(sym, modifiers, &s)) {
++            qCWarning(lcWaylandConnection) << "The keymap has no key for keysym" << Qt::hex << sym;
++            return;
++        }
++        if (isLatinLetter(sym) && modifiers == Qt::NoModifier)
++            switchInputMethod(false);
++        // A backspace takes a whole character, also one the input method is
++        // still composing key by key.
++        if (sym == XKB_KEY_BackSpace && modifiers == Qt::NoModifier) {
++            for (int i = 1; i < m_hangul.backspacesForLastCharacter(); ++i)
++                tap(s);
++        }
++        // Any key that is no jamo ends the input method's composition.
++        m_hangul.reset();
++        if (m_pressed.contains(event.key()))
++            release(m_pressed.take(event.key()));
++        press(s);
++        m_pressed.insert(event.key(), s);
++    } else if (event.type() == QEvent::KeyRelease) {
++        if (m_pressed.contains(event.key()))
++            release(m_pressed.take(event.key()));
++    }
++    flush();
++}
++
++void ForcedKeyboard::typeCharacter(uint ucs4)
++{
++    xkb_keysym_t sym;
++    if (ucs4 == '\n' || ucs4 == '\r')
++        sym = XKB_KEY_Return;
++    else if (ucs4 == '\t')
++        sym = XKB_KEY_Tab;
++    else
++        sym = xkb_utf32_to_keysym(ucs4);
++
++    m_hangul.reset();
++
++    Stroke s;
++    if (sym == XKB_KEY_NoSymbol || !stroke(sym, Qt::NoModifier, &s)) {
++        qCWarning(lcWaylandConnection) << "Cannot type" << QStringLiteral("U+%1").arg(ucs4, 4, 16, QLatin1Char('0'))
++                                       << ": no key for it on the keyboard map";
++        return;
++    }
++    // On a Hangul input method the letter keys type jamo.
++    if (isLatinLetter(ucs4))
++        switchInputMethod(false);
++    tap(s);
++}
++
++void ForcedKeyboard::typeHangul(const Maliit::Hangul::KeyTracker::Edit &edit)
++{
++    if (edit.backspaces == 0 && edit.keys.isEmpty())
++        return;
++
++    if (!switchInputMethod(true)) {
++        if (!m_warnedHangul) {
++            qCWarning(lcWaylandConnection) << "Hangul for a window without a text field needs fcitx5"
++                                           << "with a Hangul input method; not typed";
++            m_warnedHangul = true;
++        }
++        return;
++    }
++
++    Stroke s;
++    if (edit.backspaces > 0 && stroke(XKB_KEY_BackSpace, Qt::NoModifier, &s)) {
++        for (int i = 0; i < edit.backspaces; ++i)
++            tap(s);
++    }
++    for (const QChar key : edit.keys) {
++        if (stroke(xkb_keysym_t(key.unicode()), Qt::NoModifier, &s))
++            tap(s);
++    }
++}
++
++bool ForcedKeyboard::callInputMethod(const QString &method, int *result)
++{
++    QDBusMessage call = QDBusMessage::createMethodCall(QString::fromLatin1(InputMethodService),
++                                                       QString::fromLatin1(InputMethodPath),
++                                                       QString::fromLatin1(InputMethodInterface),
++                                                       method);
++    call.setAutoStartService(false);
++    const QDBusMessage reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 500);
++    if (reply.type() != QDBusMessage::ReplyMessage) {
++        qCDebug(lcWaylandConnection) << "fcitx5" << method << reply.errorMessage();
++        return false;
++    }
++    if (result) {
++        if (reply.arguments().isEmpty())
++            return false;
++        *result = reply.arguments().first().toInt();
++    }
++    return true;
++}
++
++bool ForcedKeyboard::switchInputMethod(bool hangul)
++{
++    if (m_inputMethod == InputMethodUnknown) {
++        // fcitx5's state for the window it last had the focus of: 0 none,
++        // 1 its keyboard (Latin), 2 its input method (Hangul).
++        int state = 0;
++        if (!callInputMethod(QStringLiteral("State"), &state) || state < 1 || state > 2) {
++            m_inputMethod = InputMethodUnavailable;
++        } else {
++            m_inputMethod = m_inputMethodBefore = InputMethodState(state);
++        }
++    }
++    if (m_inputMethod == InputMethodUnavailable)
++        return !hangul;
++
++    const InputMethodState wanted = hangul ? InputMethodHangul : InputMethodLatin;
++    if (m_inputMethod == wanted)
++        return true;
++
++    waitForKeysInFlight();
++    if (!callInputMethod(hangul ? QStringLiteral("Activate") : QStringLiteral("Deactivate"))) {
++        m_inputMethod = InputMethodUnavailable;
++        return !hangul;
++    }
++    m_inputMethod = wanted;
++    return true;
++}
++
++void ForcedKeyboard::restoreInputMethod()
++{
++    if ((m_inputMethod == InputMethodLatin || m_inputMethod == InputMethodHangul)
++        && (m_inputMethodBefore == InputMethodLatin || m_inputMethodBefore == InputMethodHangul)
++        && m_inputMethod != m_inputMethodBefore) {
++        waitForKeysInFlight();
++        callInputMethod(m_inputMethodBefore == InputMethodHangul ? QStringLiteral("Activate")
++                                                                 : QStringLiteral("Deactivate"));
++    }
++    m_inputMethod = m_inputMethodBefore = InputMethodUnknown;
++}
++
++void ForcedKeyboard::waitForKeysInFlight()
++{
++    flush();
++    if (m_sinceKey.isValid()) {
++        const qint64 elapsed = m_sinceKey.elapsed();
++        if (elapsed < KeyFlightMs)
++            QThread::msleep(KeyFlightMs - elapsed);
++    }
++}
++
++void ForcedKeyboard::releasePressedKeys()
++{
++    if (!m_keyboard)
++        return;
++    const QHash<int, Stroke> pressed = m_pressed;
++    for (const Stroke &s : pressed)
++        release(s);
++    m_pressed.clear();
++    flush();
++}
++
++OnScreenKeyboardAdaptor::OnScreenKeyboardAdaptor(ForcedKeyboard *keyboard)
++    : QDBusAbstractAdaptor(keyboard)
++    , m_keyboard(keyboard)
++{
++    connect(keyboard, &ForcedKeyboard::stateChanged, this, &OnScreenKeyboardAdaptor::StateChanged);
++}
++
++bool OnScreenKeyboardAdaptor::visible() const
++{
++    return m_keyboard->visible();
++}
++
++bool OnScreenKeyboardAdaptor::forced() const
++{
++    return m_keyboard->forced();
++}
++
++bool OnScreenKeyboardAdaptor::Show()
++{
++    return m_keyboard->show();
++}
++
++void OnScreenKeyboardAdaptor::Hide()
++{
++    m_keyboard->hide();
++}
++
++void OnScreenKeyboardAdaptor::Toggle()
++{
++    m_keyboard->toggle();
++}
++
++} // namespace Wayland
++} // namespace Maliit
+--- /dev/null
++++ b/connection/waylandforcedkeyboard.h
+@@ -0,0 +1,188 @@
++/* * This file is part of Maliit framework *
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License version 2.1 as published by the Free Software Foundation
++ * and appearing in the file LICENSE.LGPL included in the packaging
++ * of this file.
++ */
++
++#ifndef WAYLAND_FORCED_KEYBOARD_H
++#define WAYLAND_FORCED_KEYBOARD_H
++
++#include "hangultwoset.h"
++
++#include <QDBusAbstractAdaptor>
++#include <QElapsedTimer>
++#include <QHash>
++#include <QObject>
++#include <QRegion>
++#include <QScopedPointer>
++#include <QVector>
++
++#include <functional>
++
++#include "wayland-client.h"
++#include <xkbcommon/xkbcommon.h>
++
++class MInputContextConnection;
++class QKeyEvent;
++
++namespace QtWayland {
++class zwp_virtual_keyboard_manager_v1;
++class zwp_virtual_keyboard_v1;
++}
++
++namespace Maliit {
++namespace Wayland {
++
++//! The keysym of a Qt key code, XKB_KEY_NoSymbol for none.
++xkb_keysym_t keysymFromQtKey(int qtKey);
++
++/*!
++ * The keyboard on request: shows the on-screen keyboard for the focused
++ * window although no text field asked for it, and types what it gives as
++ * key events through zwp_virtual_keyboard_v1.
++ *
++ * Apps without a text-input connection (X11 programs under Xwayland,
++ * games, terminals) never activate an input method context, so the
++ * keyboard never came up for them. Show() over D-Bus
++ * (org.maliit.OnScreenKeyboard1) brings it up with a context of its own;
++ * its commits and keys become key presses of the session's keyboard map,
++ * Shift and AltGr included. Hangul goes out as the keys of the two-set
++ * layout, for the hardware keyboard input method (fcitx5-hangul) to
++ * compose, which it is switched to over D-Bus.
++ *
++ * The keyboard leaves this mode when a text field takes over (its context
++ * is activated), when it hides itself, and on Hide(), which the shell
++ * calls when another window gets the focus.
++ */
++class ForcedKeyboard : public QObject
++{
++    Q_OBJECT
++
++public:
++    ForcedKeyboard(MInputContextConnection *owner, unsigned int connectionId,
++                   wl_display *display, std::function<bool()> hasContext);
++    ~ForcedKeyboard();
++
++    void bindSeat(wl_registry *registry, uint32_t name, uint32_t version);
++    void bindVirtualKeyboardManager(wl_registry *registry, uint32_t name, uint32_t version);
++
++    //! Shown on request, without a text field: keys go out as key events.
++    bool forced() const { return m_forced; }
++    //! The keyboard is on screen (forced or for a text field).
++    bool visible() const { return m_visible; }
++
++    bool show();
++    void hide();
++    void toggle();
++
++    //! A text field's input method context was activated.
++    void contextActivated();
++    //! The keyboard hid itself (its hide key, a swipe down).
++    void imInitiatedHiding();
++    void setInputMethodArea(const QRegion &region);
++
++    // What the keyboard gives while forced.
++    void commitString(const QString &text);
++    void preeditString(const QString &text);
++    void keyEvent(const QKeyEvent &event);
++
++    // xkb keymap callbacks
++    void setSeatKeymap(const QByteArray &keymap);
++    void seatCapabilities(uint32_t capabilities);
++
++Q_SIGNALS:
++    void stateChanged(bool visible, bool forced);
++
++private:
++    struct Stroke {
++        xkb_keycode_t keycode = 0;
++        QVector<xkb_keycode_t> modifiers;
++    };
++    enum InputMethodState {
++        InputMethodUnknown = -1,
++        InputMethodUnavailable = 0,
++        InputMethodLatin = 1,
++        InputMethodHangul = 2
++    };
++
++    bool ensureVirtualKeyboard();
++    void useKeymap(xkb_keymap *keymap, const QByteArray &text);
++    void uploadKeymap();
++    bool stroke(xkb_keysym_t sym, Qt::KeyboardModifiers modifiers, Stroke *out) const;
++    void sendKey(xkb_keycode_t keycode, bool pressed);
++    void press(const Stroke &s);
++    void release(const Stroke &s);
++    void tap(const Stroke &s);
++    void typeCharacter(uint ucs4);
++    void typeHangul(const Maliit::Hangul::KeyTracker::Edit &edit);
++    bool switchInputMethod(bool hangul);
++    void restoreInputMethod();
++    bool callInputMethod(const QString &method, int *result = nullptr);
++    void waitForKeysInFlight();
++    void releasePressedKeys();
++    void leave(bool hideKeyboard);
++    void flush();
++    void emitStateChanged();
++
++    MInputContextConnection *m_owner;
++    const unsigned int m_connectionId;
++    wl_display *m_display;
++    std::function<bool()> m_hasContext;
++
++    wl_seat *m_seat = nullptr;
++    wl_keyboard *m_seatKeyboard = nullptr;
++    QScopedPointer<QtWayland::zwp_virtual_keyboard_manager_v1> m_manager;
++    QScopedPointer<QtWayland::zwp_virtual_keyboard_v1> m_keyboard;
++
++    xkb_context *m_xkbContext = nullptr;
++    xkb_keymap *m_keymap = nullptr;
++    QByteArray m_keymapText;
++    bool m_keymapFromSeat = false;
++    QHash<xkb_keysym_t, Stroke> m_strokes;
++    xkb_keycode_t m_shiftKey = 0, m_controlKey = 0, m_altKey = 0, m_superKey = 0, m_level3Key = 0;
++
++    bool m_forced = false;
++    bool m_visible = false;
++    QHash<int, Stroke> m_pressed;   // Qt key -> what went down for it
++    Maliit::Hangul::KeyTracker m_hangul;
++    InputMethodState m_inputMethod = InputMethodUnknown;
++    InputMethodState m_inputMethodBefore = InputMethodUnknown;
++    bool m_warnedHangul = false;
++    QElapsedTimer m_sinceKey;
++};
++
++//! org.maliit.OnScreenKeyboard1 on /org/maliit/OnScreenKeyboard
++class OnScreenKeyboardAdaptor : public QDBusAbstractAdaptor
++{
++    Q_OBJECT
++    Q_CLASSINFO("D-Bus Interface", "org.maliit.OnScreenKeyboard1")
++    Q_PROPERTY(bool Visible READ visible)
++    Q_PROPERTY(bool Forced READ forced)
++
++public:
++    explicit OnScreenKeyboardAdaptor(ForcedKeyboard *keyboard);
++
++    bool visible() const;
++    bool forced() const;
++
++public Q_SLOTS:
++    //! Shows the keyboard for the focused window; false when keys cannot be
++    //! typed into a window without a text field (no virtual keyboard).
++    bool Show();
++    void Hide();
++    void Toggle();
++
++Q_SIGNALS:
++    void StateChanged(bool visible, bool forced);
++
++private:
++    ForcedKeyboard *m_keyboard;
++};
++
++} // namespace Wayland
++} // namespace Maliit
++
++#endif // WAYLAND_FORCED_KEYBOARD_H
+--- a/connection/waylandinputmethodconnection.cpp
++++ b/connection/waylandinputmethodconnection.cpp
+@@ -24,6 +24,7 @@
+ 
+ #include "waylandinputmethodconnection.h"
+ #include "waylandinputmethodtransport.h"
++#include "waylandforcedkeyboard.h"
+ 
+ Q_LOGGING_CATEGORY(lcWaylandConnection, "maliit.connection.wayland")
+ 
+@@ -81,37 +82,7 @@ xkb_mod_mask_t modifiersFromQt(const Qt:
+ 
+ xkb_keysym_t keyFromQt(int qt_key)
+ {
+-    switch (qt_key) {
+-    case Qt::Key_Escape:
+-        return XKB_KEY_Escape;
+-    case Qt::Key_Tab:
+-        return XKB_KEY_Tab;
+-    case Qt::Key_Backspace:
+-        return XKB_KEY_BackSpace;
+-    case Qt::Key_Return:
+-        return XKB_KEY_Return;
+-    case Qt::Key_Home:
+-        return XKB_KEY_Home;
+-    case Qt::Key_End:
+-        return XKB_KEY_End;
+-    case Qt::Key_Left:
+-        return XKB_KEY_Left;
+-    case Qt::Key_Up:
+-        return XKB_KEY_Up;
+-    case Qt::Key_Right:
+-        return XKB_KEY_Right;
+-    case Qt::Key_Down:
+-        return XKB_KEY_Down;
+-    case Qt::Key_PageUp:
+-        return XKB_KEY_Prior;
+-    case Qt::Key_PageDown:
+-        return XKB_KEY_Next;
+-    default:
+-        if (qt_key >= Qt::Key_Space && qt_key <= Qt::Key_ydiaeresis) {
+-            return qt_key;
+-        }
+-        return XKB_KEY_NoSymbol;
+-    }
++    return Maliit::Wayland::keysymFromQtKey(qt_key);
+ }
+ 
+ QtWayland::zwp_text_input_v1::preedit_style preeditStyleFromMaliit(Maliit::PreeditFace face)
+@@ -169,7 +140,8 @@ class InputMethodContext;
+ class InputMethod : public QtWayland::zwp_input_method_v1
+ {
+ public:
+-    InputMethod(MInputContextConnection *connection, struct wl_registry *registry, int id);
++    InputMethod(MInputContextConnection *connection, ForcedKeyboard *forcedKeyboard,
++                struct wl_registry *registry, int id);
+     ~InputMethod();
+ 
+     InputMethodContext *context() const;
+@@ -180,6 +152,7 @@ protected:
+ 
+ private:
+     MInputContextConnection *m_connection;
++    ForcedKeyboard *m_forcedKeyboard;
+     QScopedPointer<InputMethodContext> m_context;
+ };
+ 
+@@ -247,6 +220,8 @@ InputMethodTransport::InputMethodTranspo
+       input_method()
+ {
+     display = static_cast<wl_display *>(QGuiApplication::platformNativeInterface()->nativeResourceForIntegration("display"));
++    forced_keyboard.reset(new ForcedKeyboard(owner, ConnectionId, display,
++                                             [this]() { return context() != nullptr; }));
+     if (!display) {
+         qCritical() << Q_FUNC_INFO << "Failed to get a display.";
+         return;
+@@ -258,6 +233,7 @@ InputMethodTransport::InputMethodTranspo
+ InputMethodTransport::~InputMethodTransport()
+ {
+     input_method.reset();
++    forced_keyboard.reset();
+     if (registry) {
+         wl_registry_destroy(registry);
+     }
+@@ -267,10 +243,13 @@ void InputMethodTransport::handleRegistr
+                                                 const char *interface,
+                                                 uint32_t version)
+ {
+-    Q_UNUSED(version);
+ 
+     if (!strcmp(interface, "zwp_input_method_v1")) {
+-        input_method.reset(new InputMethod(owner, registry, name));
++        input_method.reset(new InputMethod(owner, forced_keyboard.data(), registry, name));
++    } else if (!strcmp(interface, "wl_seat")) {
++        forced_keyboard->bindSeat(registry, name, version);
++    } else if (!strcmp(interface, "zwp_virtual_keyboard_manager_v1")) {
++        forced_keyboard->bindVirtualKeyboardManager(registry, name, version);
+     }
+ }
+ 
+@@ -284,6 +263,11 @@ InputMethodContext *InputMethodTransport
+     return input_method ? input_method->context() : 0;
+ }
+ 
++ForcedKeyboard *InputMethodTransport::forcedKeyboard() const
++{
++    return forced_keyboard.data();
++}
++
+ void InputMethodTransport::sendPreeditString(const QString &string,
+                                              const QList<Maliit::PreeditTextFormat> &preedit_formats,
+                                              int replace_start,
+@@ -430,8 +414,11 @@ void WaylandInputMethodConnection::sendP
+ {
+     qCDebug(lcWaylandConnection) << Q_FUNC_INFO << string << replace_start << replace_length << cursor_pos;
+ 
+-    if (!m_transport->context())
++    if (!m_transport->context()) {
++        if (m_transport->forcedKeyboard()->forced())
++            m_transport->forcedKeyboard()->preeditString(string);
+         return;
++    }
+ 
+     MInputContextConnection::sendPreeditString(string, preedit_formats,
+                                                replace_start, replace_length,
+@@ -449,8 +436,11 @@ void WaylandInputMethodConnection::sendC
+ {
+     qCDebug(lcWaylandConnection) << Q_FUNC_INFO << string << replace_start << replace_length << cursor_pos;
+ 
+-    if (!m_transport->context())
++    if (!m_transport->context()) {
++        if (m_transport->forcedKeyboard()->forced())
++            m_transport->forcedKeyboard()->commitString(string);
+         return;
++    }
+ 
+     MInputContextConnection::sendCommitString(string, replace_start, replace_length, cursor_pos);
+ 
+@@ -463,8 +453,11 @@ void WaylandInputMethodConnection::sendK
+ {
+     qCDebug(lcWaylandConnection) << Q_FUNC_INFO;
+ 
+-    if (!m_transport->context())
++    if (!m_transport->context()) {
++        if (m_transport->forcedKeyboard()->forced() && requestType != Maliit::EventRequestSignalOnly)
++            m_transport->forcedKeyboard()->keyEvent(keyEvent);
+         return;
++    }
+ 
+     Maliit::Wayland::InputMethodTransport::Key key;
+     if (!Maliit::Wayland::InputMethodTransport::keyFromQKeyEvent(keyEvent, &key))
+@@ -489,6 +482,16 @@ void WaylandInputMethodConnection::setLa
+     m_transport->setLanguage(language);
+ }
+ 
++void WaylandInputMethodConnection::notifyImInitiatedHiding()
++{
++    m_transport->forcedKeyboard()->imInitiatedHiding();
++}
++
++void WaylandInputMethodConnection::updateInputMethodArea(const QRegion &region)
++{
++    m_transport->forcedKeyboard()->setInputMethodArea(region);
++}
++
+ void WaylandInputMethodConnection::setSelection(int start, int length)
+ {
+     qCDebug(lcWaylandConnection) << Q_FUNC_INFO;
+@@ -500,9 +503,11 @@ void WaylandInputMethodConnection::setSe
+ namespace Maliit {
+ namespace Wayland {
+ 
+-InputMethod::InputMethod(MInputContextConnection *connection, struct wl_registry *registry, int id)
++InputMethod::InputMethod(MInputContextConnection *connection, ForcedKeyboard *forcedKeyboard,
++                         struct wl_registry *registry, int id)
+     : QtWayland::zwp_input_method_v1(registry, id, 1)
+     , m_connection(connection)
++    , m_forcedKeyboard(forcedKeyboard)
+     , m_context()
+ {
+     qCDebug(lcWaylandConnection) << Q_FUNC_INFO;
+@@ -521,6 +526,9 @@ void InputMethod::zwp_input_method_v1_ac
+ {
+     qCDebug(lcWaylandConnection) << Q_FUNC_INFO;
+ 
++    // A text field takes over a keyboard shown on request.
++    m_forcedKeyboard->contextActivated();
++
+     m_context.reset(new InputMethodContext(m_connection, id));
+ 
+     m_context->modifiers_map(modifiersMap());
+--- a/connection/waylandinputmethodconnection.h
++++ b/connection/waylandinputmethodconnection.h
+@@ -55,6 +55,8 @@ public:
+                               int length);
+     virtual QString selection(bool &valid);
+     virtual void setLanguage(const QString &language);
++    virtual void notifyImInitiatedHiding();
++    virtual void updateInputMethodArea(const QRegion &region);
+ 
+ private:
+     const QScopedPointer<Maliit::Wayland::InputMethodTransport> m_transport;
+--- a/connection/waylandinputmethodtransport.h
++++ b/connection/waylandinputmethodtransport.h
+@@ -31,6 +31,7 @@ const unsigned int ConnectionId = std::n
+ 
+ class InputMethod;
+ class InputMethodContext;
++class ForcedKeyboard;
+ 
+ // Speaks zwp_input_method_v1 on behalf of MInputContextConnection.
+ class InputMethodTransport
+@@ -51,6 +52,8 @@ public:
+     void handleRegistryGlobalRemove(uint32_t name);
+ 
+     InputMethodContext *context();
++    //! The keyboard on request, for windows without a text field
++    ForcedKeyboard *forcedKeyboard() const;
+ 
+     void sendPreeditString(const QString &string,
+                            const QList<Maliit::PreeditTextFormat> &preedit_formats,
+@@ -73,6 +76,7 @@ private:
+     MInputContextConnection *owner;
+     wl_display *display;
+     wl_registry *registry;
++    QScopedPointer<ForcedKeyboard> forced_keyboard;
+     QScopedPointer<InputMethod> input_method;
+ };
+ 
+--- /dev/null
++++ b/tests/ut_hangultwoset/ut_hangultwoset.cpp
+@@ -0,0 +1,122 @@
++/* * This file is part of Maliit framework *
++ *
++ * This library is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License version 2.1 as published by the Free Software Foundation
++ * and appearing in the file LICENSE.LGPL included in the packaging
++ * of this file.
++ */
++
++#include "ut_hangultwoset.h"
++#include "hangultwoset.h"
++
++using Maliit::Hangul::KeyTracker;
++
++namespace {
++QString edit(const KeyTracker::Edit &e)
++{
++    return QString(e.backspaces, QLatin1Char('<')) + e.keys;
++}
++}
++
++void Ut_HangulTwoSet::testKeys_data()
++{
++    QTest::addColumn<QString>("text");
++    QTest::addColumn<QString>("keys");
++
++    QTest::newRow("han") << QString::fromUtf8("한") << "gks";
++    QTest::newRow("hangul") << QString::fromUtf8("한글") << "gksrmf";
++    QTest::newRow("compound vowel") << QString::fromUtf8("과") << "rhk";
++    QTest::newRow("compound final") << QString::fromUtf8("닭") << "ekfr";
++    QTest::newRow("double initial") << QString::fromUtf8("까") << "Rk";
++    QTest::newRow("shifted vowel") << QString::fromUtf8("얘") << "dO";
++    QTest::newRow("first syllable") << QString::fromUtf8("가") << "rk";
++    QTest::newRow("last syllable") << QString::fromUtf8("힣") << "glg";
++    QTest::newRow("jamo") << QString::fromUtf8("ㅋㅋㅠ") << "zzb";
++    QTest::newRow("compound jamo") << QString::fromUtf8("ㄳㅢ") << "rtml";
++    QTest::newRow("latin") << "a1" << "";
++}
++
++void Ut_HangulTwoSet::testKeys()
++{
++    QFETCH(QString, text);
++    QFETCH(QString, keys);
++    QCOMPARE(Maliit::Hangul::twoSetKeys(text), keys);
++    if (!text.isEmpty())
++        QCOMPARE(Maliit::Hangul::isHangul(text.at(0)), !keys.isEmpty());
++}
++
++void Ut_HangulTwoSet::testTypingForward()
++{
++    // 한글 as the Korean layout composes it in its preedit: one key at a time.
++    KeyTracker t;
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("ㅎ"))), QString("g"));
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("하"))), QString("k"));
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("한"))), QString("s"));
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("한ㄱ"))), QString("r"));
++    QCOMPARE(t.committed(), QString::fromUtf8("한"));
++    QCOMPARE(t.composing(), QString::fromUtf8("ㄱ"));
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("한그"))), QString("m"));
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("한글"))), QString("f"));
++
++    // The final consonant moves on to the next syllable: 간 + ㅏ = 가나.
++    KeyTracker u;
++    u.preedit(QString::fromUtf8("간"));
++    QCOMPARE(edit(u.preedit(QString::fromUtf8("가나"))), QString("k"));
++    QCOMPARE(u.committed(), QString::fromUtf8("가"));
++    QCOMPARE(u.composing(), QString::fromUtf8("나"));
++}
++
++void Ut_HangulTwoSet::testBackspaceInComposingSyllable()
++{
++    KeyTracker t;
++    t.preedit(QString::fromUtf8("한글"));
++    // The input method composes 글: a backspace takes its last key.
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("한그"))), QString("<"));
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("한ㄱ"))), QString("<"));
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("한"))), QString("<"));
++    QCOMPARE(t.composing(), QString());
++    QCOMPARE(t.committed(), QString::fromUtf8("한"));
++}
++
++void Ut_HangulTwoSet::testBackspaceIntoCommittedSyllable()
++{
++    KeyTracker t;
++    t.preedit(QString::fromUtf8("한ㄱ"));
++    t.preedit(QString::fromUtf8("한"));
++    // 한 was committed when ㄱ came: it can only go as a whole, and 하 is
++    // typed again.
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("하"))), QString("<gk"));
++    QCOMPARE(t.committed(), QString());
++    QCOMPARE(t.composing(), QString::fromUtf8("하"));
++    // Then the composing syllable goes key by key again.
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("ㅎ"))), QString("<"));
++    QCOMPARE(edit(t.preedit(QString())), QString("<"));
++}
++
++void Ut_HangulTwoSet::testCommitThenNextWord()
++{
++    KeyTracker t;
++    t.preedit(QString::fromUtf8("한글"));
++    // The keyboard commits its preedit: nothing to type, the input method
++    // already shows it.
++    QCOMPARE(edit(t.commit(QString::fromUtf8("한글"))), QString());
++    QCOMPARE(edit(t.preedit(QString())), QString());
++    // The next jamo follows on (ㄹ + ㅇ is no final consonant).
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("ㅇ"))), QString("d"));
++    QCOMPARE(t.committed(), QString::fromUtf8("한글"));
++    t.reset();
++    QCOMPARE(edit(t.preedit(QString::fromUtf8("ㅇ"))), QString("d"));
++}
++
++void Ut_HangulTwoSet::testBackspaceKey()
++{
++    KeyTracker t;
++    QCOMPARE(t.backspacesForLastCharacter(), 1);
++    t.preedit(QString::fromUtf8("닭"));
++    QCOMPARE(t.backspacesForLastCharacter(), 4);
++    t.preedit(QString::fromUtf8("닭과"));
++    QCOMPARE(t.backspacesForLastCharacter(), 3);
++}
++
++QTEST_APPLESS_MAIN(Ut_HangulTwoSet)
+--- /dev/null
++++ b/tests/ut_hangultwoset/ut_hangultwoset.h
+@@ -0,0 +1,21 @@
++#ifndef UT_HANGULTWOSET_H
++#define UT_HANGULTWOSET_H
++
++#include <QtTest/QtTest>
++#include <QObject>
++
++class Ut_HangulTwoSet : public QObject
++{
++    Q_OBJECT
++
++private Q_SLOTS:
++    void testKeys_data();
++    void testKeys();
++    void testTypingForward();
++    void testBackspaceInComposingSyllable();
++    void testBackspaceIntoCommittedSyllable();
++    void testCommitThenNextWord();
++    void testBackspaceKey();
++};
++
++#endif

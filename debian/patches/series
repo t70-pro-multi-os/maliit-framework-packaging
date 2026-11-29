@@ -26,3 +26,4 @@ qt6.10.patch
 1004-connection-serve-dbus-and-wayland-clients.patch
 1005-select-connection-with-maliit-connection.patch
 3001-wayland-destroy-context-on-deactivate.patch
+3002-wayland-keyboard-on-request.patch

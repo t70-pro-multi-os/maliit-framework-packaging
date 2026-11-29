@@ -1,3 +1,11 @@
+maliit-framework (2.3.0-10+0~20261115221025.12+ubports26.04.1~1.gbp180e28+t70pro2) resolute; urgency=medium
+
+  * debian/patches: the keyboard on request for windows without a text
+    field (X11 programs, games): org.maliit.OnScreenKeyboard1 on the session
+    bus, typing through zwp_virtual_keyboard_v1, Hangul through fcitx5.
+
+ -- lexia lim <limlexia@gmail.com>  Sun, 29 Nov 2026 23:59:42 +0900
+
 maliit-framework (2.3.0-10+0~20261115221025.12+ubports26.04.1~1.gbp180e28+t70pro1) resolute; urgency=medium
 
   * debian/patches: destroy the Wayland input method context after its
