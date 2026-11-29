@@ -1,3 +1,10 @@
+maliit-framework (2.3.0-10+0~20261115221025.12+ubports26.04.1~1.gbp180e28+t70pro1) resolute; urgency=medium
+
+  * debian/patches: destroy the Wayland input method context after its
+    deactivation, as the protocol says.
+
+ -- lexia lim <limlexia@gmail.com>  Sun, 29 Nov 2026 12:17:54 +0900
+
 maliit-framework (2.3.0-10) unstable; urgency=medium
 
   * Fix missing Qt 6.10 patch from 2.3.0-8.1 (that was not included in 2.3.0-9).

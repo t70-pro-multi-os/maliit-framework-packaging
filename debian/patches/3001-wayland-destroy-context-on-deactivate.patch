@@ -1,0 +1,24 @@
+Description: Destroy the input method context after its deactivation
+ input-method-unstable-v1 says the client destroys the context after the
+ deactivate event; maliit only dropped its wrapper, so the compositor kept
+ every context it had activated for as long as maliit-server ran (Mir
+ frees them when their resources go).
+Author: lexia lim <limlexia@gmail.com>
+Forwarded: no
+Last-Update: 2026-11-29
+
+--- a/connection/waylandinputmethodconnection.cpp	2026-11-29 12:17:54.941251577 +0900
++++ b/connection/waylandinputmethodconnection.cpp	2026-11-29 12:17:54.941653960 +0900
+@@ -558,6 +558,12 @@
+     m_stateInfo[FocusStateAttribute] = false;
+     m_connection->updateWidgetInformation(wayland_connection_id, m_stateInfo, true);
+     m_connection->hideInputMethod(wayland_connection_id);
++
++    // The protocol: "The input method context should be destroyed after
++    // deactivation is handled." Without this the compositor keeps every
++    // context it ever activated for as long as maliit-server runs.
++    if (isInitialized())
++        destroy();
+ }
+ 
+ QString InputMethodContext::selection() const
